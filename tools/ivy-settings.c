@@ -76,12 +76,17 @@ typedef struct {
 
 typedef struct {
     GtkWidget *window;
+    GtkWidget *root_stack;
+    GtkWidget *splash_spinner;
+    GtkWidget *splash_status;
     GtkWidget *search_entry;
     GtkWidget *sidebar_list;
     GtkWidget *detail_title;
     GtkWidget *toast_label;
     GtkWidget *stack;
     guint toast_timeout_id;
+    guint startup_source_id;
+    gboolean initializing;
 
     GPtrArray *sections; /* SidebarSection* */
     IvyConfig cfg;
@@ -240,7 +245,12 @@ static const char *APP_CSS =
     ".app-vis-row:hover { background-color: rgba(211, 216, 220, 0.05); }\n"
     "scrolledwindow { background: transparent; }\n"
     "scrollbar slider { background-color: rgba(211, 216, 220, 0.20); border-radius: 999px; min-width: 6px; }\n"
-    "textview, textview text { background-color: #161A20; color: #F0F3F6; }\n";
+    "textview, textview text { background-color: #161A20; color: #F0F3F6; }\n"
+    ".splash-root { background-image: linear-gradient(145deg, #1E232A 0%, #192226 60%, #173326 100%); }\n"
+    ".splash-title { color: #F0F3F6; font-size: 26px; font-weight: 700; }\n"
+    ".splash-subtitle { color: #D3D8DC; font-size: 13px; }\n"
+    ".splash-status { color: #95A0AC; font-size: 12px; }\n"
+    ".splash-spinner { color: #D3D8DC; }\n";
 
 /* -------------------------------------------------------------------------- */
 /* Helpers & Path utilities                                                   */
@@ -1716,7 +1726,6 @@ static GtkWidget *build_wallpaper_page(SettingsApp *app) {
     g_signal_connect(btn_grad, "clicked", G_CALLBACK(on_reset_wallpaper), app);
     add_card_row(act_card, "Default Backdrop", "Deep Graphite to Ivy Green gradient", btn_grad, NULL);
 
-    reload_wallpaper_preview(app);
     return sw;
 }
 
@@ -3211,6 +3220,7 @@ static void on_sidebar_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointe
     if (!sec) return;
     gtk_label_set_text(GTK_LABEL(app->detail_title), sec->title);
     gtk_stack_set_visible_child_name(GTK_STACK(app->stack), sec->id);
+    if (app->initializing) return;
 
     if (g_strcmp0(sec->id, "wifi-bt") == 0) {
         refresh_network_status(app);
@@ -3268,42 +3278,91 @@ static gboolean on_unix_quit(gpointer user_data) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Main                                                                       */
+/* Splash screen & Main UI builder                                            */
 /* -------------------------------------------------------------------------- */
 
-int main(int argc, char **argv) {
-    g_set_prgname("ivy-settings");
-    g_set_application_name("Settings");
-    gtk_init(&argc, &argv);
-
-    g_unix_signal_add(SIGTERM, on_unix_quit, NULL);
-    g_unix_signal_add(SIGINT, on_unix_quit, NULL);
-
-    GtkSettings *gsettings = gtk_settings_get_default();
-    if (gsettings) {
-        g_object_set(gsettings, "gtk-application-prefer-dark-theme", TRUE, NULL);
+static GtkWidget *load_settings_splash_icon(void) {
+    GtkIconTheme *theme = gtk_icon_theme_get_default();
+    if (theme) {
+        GdkPixbuf *pb = gtk_icon_theme_load_icon(
+            theme, "ivy-settings", 96, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+        if (pb) {
+            GtkWidget *img = gtk_image_new_from_pixbuf(pb);
+            g_object_unref(pb);
+            return img;
+        }
     }
 
-    GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, APP_CSS, -1, NULL);
-    gtk_style_context_add_provider_for_screen(
-        gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
+    char *user_svg = g_build_filename(
+        g_get_user_data_dir(), "icons", "hicolor", "scalable", "apps", "ivy-settings.svg", NULL);
+    char *home_dev_svg = g_build_filename(
+        g_get_home_dir(), "projects", "ivy", "resources", "ivy-settings.svg", NULL);
+    const char *candidates[] = {
+        user_svg,
+        "/usr/share/icons/hicolor/scalable/apps/ivy-settings.svg",
+        "/opt/ivy/ivy-settings.svg",
+        "resources/ivy-settings.svg",
+        home_dev_svg,
+        NULL,
+    };
 
-    SettingsApp app;
-    memset(&app, 0, sizeof(app));
-    app.sections = g_ptr_array_new_with_free_func(free_section);
-    ivy_config_load(&app.cfg);
+    for (int i = 0; candidates[i]; i++) {
+        if (candidates[i][0] && access(candidates[i], R_OK) == 0) {
+            GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(
+                candidates[i], 96, 96, TRUE, NULL);
+            if (pb) {
+                GtkWidget *img = gtk_image_new_from_pixbuf(pb);
+                g_object_unref(pb);
+                g_free(user_svg);
+                g_free(home_dev_svg);
+                return img;
+            }
+        }
+    }
+    g_free(user_svg);
+    g_free(home_dev_svg);
+    return gtk_image_new_from_icon_name("preferences-system-symbolic", GTK_ICON_SIZE_DIALOG);
+}
 
-    app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app.window), "Settings");
-    gtk_window_set_default_size(GTK_WINDOW(app.window), 1100, 720);
-    g_signal_connect(app.window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+static GtkWidget *build_splash_page(SettingsApp *app) {
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(root), "splash-root");
 
+    GtkWidget *center = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_halign(center, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(center, GTK_ALIGN_CENTER);
+
+    GtkWidget *icon = load_settings_splash_icon();
+    gtk_widget_set_margin_bottom(icon, 6);
+    gtk_box_pack_start(GTK_BOX(center), icon, FALSE, FALSE, 0);
+
+    GtkWidget *title = gtk_label_new("Settings");
+    gtk_style_context_add_class(gtk_widget_get_style_context(title), "splash-title");
+    gtk_box_pack_start(GTK_BOX(center), title, FALSE, FALSE, 0);
+
+    GtkWidget *subtitle = gtk_label_new("Ivy OS · System Preferences");
+    gtk_style_context_add_class(gtk_widget_get_style_context(subtitle), "splash-subtitle");
+    gtk_box_pack_start(GTK_BOX(center), subtitle, FALSE, FALSE, 0);
+
+    app->splash_spinner = gtk_spinner_new();
+    gtk_widget_set_size_request(app->splash_spinner, 28, 28);
+    gtk_widget_set_halign(app->splash_spinner, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(app->splash_spinner, 18);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->splash_spinner), "splash-spinner");
+    gtk_spinner_start(GTK_SPINNER(app->splash_spinner));
+    gtk_box_pack_start(GTK_BOX(center), app->splash_spinner, FALSE, FALSE, 0);
+
+    app->splash_status = gtk_label_new("Loading preferences...");
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->splash_status), "splash-status");
+    gtk_box_pack_start(GTK_BOX(center), app->splash_status, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(root), center, TRUE, FALSE, 0);
+    return root;
+}
+
+static GtkWidget *build_main_ui(SettingsApp *app) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_style_context_add_class(gtk_widget_get_style_context(root), "ivy-root");
-    gtk_container_add(GTK_CONTAINER(app.window), root);
 
     /* Left Sidebar */
     GtkWidget *sidebar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -3323,11 +3382,11 @@ int main(int argc, char **argv) {
     gtk_style_context_add_class(gtk_widget_get_style_context(heading), "sidebar-heading");
     gtk_box_pack_start(GTK_BOX(sb_pad), heading, FALSE, FALSE, 0);
 
-    app.search_entry = gtk_search_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.search_entry), "Search");
-    gtk_style_context_add_class(gtk_widget_get_style_context(app.search_entry), "sidebar-search");
-    g_signal_connect(app.search_entry, "search-changed", G_CALLBACK(on_search_changed), &app);
-    gtk_box_pack_start(GTK_BOX(sb_pad), app.search_entry, FALSE, FALSE, 0);
+    app->search_entry = gtk_search_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app->search_entry), "Search");
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->search_entry), "sidebar-search");
+    g_signal_connect(app->search_entry, "search-changed", G_CALLBACK(on_search_changed), app);
+    gtk_box_pack_start(GTK_BOX(sb_pad), app->search_entry, FALSE, FALSE, 0);
 
     /* Profile / Device Card */
     GtkWidget *prof_ev = gtk_event_box_new();
@@ -3365,18 +3424,18 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(prof_card), pinfo, TRUE, TRUE, 0);
 
     gtk_container_add(GTK_CONTAINER(prof_ev), prof_card);
-    g_signal_connect(prof_ev, "button-release-event", G_CALLBACK(on_profile_clicked), &app);
+    g_signal_connect(prof_ev, "button-release-event", G_CALLBACK(on_profile_clicked), app);
     gtk_box_pack_start(GTK_BOX(sb_pad), prof_ev, FALSE, FALSE, 2);
 
     /* Sidebar List */
     GtkWidget *sb_scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sb_scroll),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    app.sidebar_list = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(app.sidebar_list), GTK_SELECTION_SINGLE);
-    gtk_list_box_set_filter_func(GTK_LIST_BOX(app.sidebar_list), sidebar_filter_func, &app, NULL);
-    gtk_style_context_add_class(gtk_widget_get_style_context(app.sidebar_list), "sidebar-list");
-    gtk_container_add(GTK_CONTAINER(sb_scroll), app.sidebar_list);
+    app->sidebar_list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(app->sidebar_list), GTK_SELECTION_SINGLE);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(app->sidebar_list), sidebar_filter_func, app, NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->sidebar_list), "sidebar-list");
+    gtk_container_add(GTK_CONTAINER(sb_scroll), app->sidebar_list);
     gtk_box_pack_start(GTK_BOX(sb_pad), sb_scroll, TRUE, TRUE, 0);
 
     /* Right Detail Area */
@@ -3384,65 +3443,140 @@ int main(int argc, char **argv) {
 
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_style_context_add_class(gtk_widget_get_style_context(header), "detail-header");
-    app.detail_title = gtk_label_new("Wi-Fi & Bluetooth");
-    gtk_label_set_xalign(GTK_LABEL(app.detail_title), 0.0f);
-    gtk_style_context_add_class(gtk_widget_get_style_context(app.detail_title), "detail-title");
-    gtk_box_pack_start(GTK_BOX(header), app.detail_title, TRUE, TRUE, 0);
+    app->detail_title = gtk_label_new("Wi-Fi & Bluetooth");
+    gtk_label_set_xalign(GTK_LABEL(app->detail_title), 0.0f);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->detail_title), "detail-title");
+    gtk_box_pack_start(GTK_BOX(header), app->detail_title, TRUE, TRUE, 0);
 
-    app.toast_label = gtk_label_new("");
-    gtk_style_context_add_class(gtk_widget_get_style_context(app.toast_label), "toast-pill");
-    gtk_widget_set_no_show_all(app.toast_label, TRUE);
-    gtk_box_pack_end(GTK_BOX(header), app.toast_label, FALSE, FALSE, 0);
+    app->toast_label = gtk_label_new("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->toast_label), "toast-pill");
+    gtk_widget_set_no_show_all(app->toast_label, TRUE);
+    gtk_box_pack_end(GTK_BOX(header), app->toast_label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(detail), header, FALSE, FALSE, 0);
 
-    app.stack = gtk_stack_new();
-    gtk_stack_set_transition_type(GTK_STACK(app.stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
-    gtk_stack_set_transition_duration(GTK_STACK(app.stack), 160);
-    gtk_box_pack_start(GTK_BOX(detail), app.stack, TRUE, TRUE, 0);
+    app->stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(app->stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    gtk_stack_set_transition_duration(GTK_STACK(app->stack), 160);
+    gtk_box_pack_start(GTK_BOX(detail), app->stack, TRUE, TRUE, 0);
 
     /* Register 9 Settings Panes */
-    add_sidebar_section(&app, "wifi-bt", "Wi-Fi & Bluetooth",
+    add_sidebar_section(app, "wifi-bt", "Wi-Fi & Bluetooth",
                         "network wifi wireless bluetooth nmcli bluez pair",
-                        "network-wireless-symbolic", "#007AFF", build_wifi_bt_page(&app));
-    add_sidebar_section(&app, "display-sound", "Display & Sound",
+                        "network-wireless-symbolic", "#007AFF", build_wifi_bt_page(app));
+    add_sidebar_section(app, "display-sound", "Display & Sound",
                         "brightness backlight screen volume audio mute pipewire dark theme gtk",
-                        "audio-volume-high-symbolic", "#FF3B30", build_display_sound_page(&app));
-    add_sidebar_section(&app, "wallpaper", "Wallpaper",
+                        "audio-volume-high-symbolic", "#FF3B30", build_display_sound_page(app));
+    add_sidebar_section(app, "wallpaper", "Wallpaper",
                         "background desktop image picture gradient ivy-wallpaper",
-                        "preferences-desktop-wallpaper-symbolic", "#1B5E34", build_wallpaper_page(&app));
-    add_sidebar_section(&app, "desktop-spaces", "Desktop & Spaces",
+                        "preferences-desktop-wallpaper-symbolic", "#1B5E34", build_wallpaper_page(app));
+    add_sidebar_section(app, "desktop-spaces", "Desktop & Spaces",
                         "autohide menu bar waybar shortcuts cmd swipe gesture animation dialog rules",
-                        "preferences-desktop-symbolic", "#5856D6", build_desktop_spaces_page(&app));
-    add_sidebar_section(&app, "keyboard", "Keyboard",
+                        "preferences-desktop-symbolic", "#5856D6", build_desktop_spaces_page(app));
+    add_sidebar_section(app, "keyboard", "Keyboard",
                         "layout variant xkb intl abnt2 caps lock ctrl swap alt super repeat",
-                        "input-keyboard-symbolic", "#636B78", build_keyboard_page(&app));
-    add_sidebar_section(&app, "trackpad", "Trackpad",
+                        "input-keyboard-symbolic", "#636B78", build_keyboard_page(app));
+    add_sidebar_section(app, "trackpad", "Trackpad",
                         "mouse tap click natural scroll clickfinger middle disable typing speed",
-                        "input-touchpad-symbolic", "#32ADE6", build_trackpad_page(&app));
-    add_sidebar_section(&app, "apps-startup", "Apps & Startup",
+                        "input-touchpad-symbolic", "#32ADE6", build_trackpad_page(app));
+    add_sidebar_section(app, "apps-startup", "Apps & Startup",
                         "terminal foot launcher spotlight launchpad autostart login companion hide hidden visibility applications list",
-                        "applications-other-symbolic", "#D35400", build_apps_startup_page(&app));
-    add_sidebar_section(&app, "pamela", "Pamela AI",
+                        "applications-other-symbolic", "#D35400", build_apps_startup_page(app));
+    add_sidebar_section(app, "pamela", "Pamela AI",
                         "ai assistant api key model url freeai skills dry run",
-                        "system-search-symbolic", "#8E44AD", build_pamela_page(&app));
-    add_sidebar_section(&app, "general", "General",
+                        "system-search-symbolic", "#8E44AD", build_pamela_page(app));
+    add_sidebar_section(app, "general", "General",
                         "about system info kernel cpu ram reload waybar quit restart shutdown",
-                        "preferences-system-symbolic", "#5E6773", build_general_page(&app));
+                        "preferences-system-symbolic", "#5E6773", build_general_page(app));
 
-    g_signal_connect(app.sidebar_list, "row-selected", G_CALLBACK(on_sidebar_row_selected), &app);
+    g_signal_connect(app->sidebar_list, "row-selected", G_CALLBACK(on_sidebar_row_selected), app);
 
     gtk_box_pack_start(GTK_BOX(root), sidebar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(root), detail, TRUE, TRUE, 0);
+    return root;
+}
 
-    sync_config_to_ui(&app);
-    populate_app_visibility(&app);
-    refresh_network_status(&app);
-    refresh_display_sound(&app);
-    select_section_by_id(&app, "wifi-bt");
+static gboolean on_startup_stage_probe(gpointer user_data) {
+    SettingsApp *app = user_data;
+    app->startup_source_id = 0;
+
+    refresh_network_status(app);
+
+    if (app->splash_spinner) {
+        gtk_spinner_stop(GTK_SPINNER(app->splash_spinner));
+    }
+    gtk_stack_set_visible_child_name(GTK_STACK(app->root_stack), "main");
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean on_startup_stage_build(gpointer user_data) {
+    SettingsApp *app = user_data;
+    app->startup_source_id = 0;
+
+    ivy_config_load(&app->cfg);
+    GtkWidget *main_root = build_main_ui(app);
+    gtk_stack_add_named(GTK_STACK(app->root_stack), main_root, "main");
+    gtk_widget_show_all(main_root);
+
+    sync_config_to_ui(app);
+    app->initializing = TRUE;
+    select_section_by_id(app, "wifi-bt");
+    app->initializing = FALSE;
+
+    if (app->splash_status) {
+        gtk_label_set_text(GTK_LABEL(app->splash_status), "Checking Wi-Fi & Bluetooth...");
+    }
+    app->startup_source_id = g_timeout_add(20, on_startup_stage_probe, app);
+    return G_SOURCE_REMOVE;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Main                                                                       */
+/* -------------------------------------------------------------------------- */
+
+int main(int argc, char **argv) {
+    g_set_prgname("ivy-settings");
+    g_set_application_name("Settings");
+    gtk_init(&argc, &argv);
+
+    g_unix_signal_add(SIGTERM, on_unix_quit, NULL);
+    g_unix_signal_add(SIGINT, on_unix_quit, NULL);
+
+    GtkSettings *gsettings = gtk_settings_get_default();
+    if (gsettings) {
+        g_object_set(gsettings, "gtk-application-prefer-dark-theme", TRUE, NULL);
+    }
+
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css, APP_CSS, -1, NULL);
+    gtk_style_context_add_provider_for_screen(
+        gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    SettingsApp app;
+    memset(&app, 0, sizeof(app));
+    app.sections = g_ptr_array_new_with_free_func(free_section);
+
+    app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(app.window), "Settings");
+    gtk_window_set_icon_name(GTK_WINDOW(app.window), "ivy-settings");
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 1100, 720);
+    g_signal_connect(app.window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+
+    app.root_stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(app.root_stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    gtk_stack_set_transition_duration(GTK_STACK(app.root_stack), 220);
+    gtk_stack_add_named(GTK_STACK(app.root_stack), build_splash_page(&app), "splash");
+    gtk_stack_set_visible_child_name(GTK_STACK(app.root_stack), "splash");
+    gtk_container_add(GTK_CONTAINER(app.window), app.root_stack);
 
     gtk_widget_show_all(app.window);
+    app.startup_source_id = g_timeout_add(30, on_startup_stage_build, &app);
     gtk_main();
 
+    if (app.startup_source_id != 0) {
+        g_source_remove(app.startup_source_id);
+    }
     if (app.toast_timeout_id != 0) {
         g_source_remove(app.toast_timeout_id);
     }
