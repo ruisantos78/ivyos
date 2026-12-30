@@ -46,7 +46,10 @@ if [ -z "${IVY_WALLPAPER:-}" ]; then
         "$HOME/.config/ivy/wallpaper.jpeg" \
         "$HOME/.config/ivy/wallpaper.png" \
         "$HOME/.config/ivy/wallpaper.webp" \
-        "$HOME/Downloads/group-tropical-green-leaves.jpg"
+        "/opt/ivy/wallpaper.jpg" \
+        "/usr/share/ivy/wallpaper.jpg" \
+        "$SCRIPT_DIR/../branding/ivy-os-wallpaper.jpg" \
+        "$HOME/projects/ivy/branding/ivy-os-wallpaper.jpg"
     do
         if [ -r "$wp" ]; then
             export IVY_WALLPAPER="$wp"
