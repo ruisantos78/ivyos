@@ -279,6 +279,17 @@ pub struct PhysicalModifiers {
     pub right_ctrl: bool,
 }
 
+/// Active pointer press / drag state inside Mission Control.
+#[derive(Debug, Clone)]
+pub struct OverviewDragState {
+    pub window: Window,
+    pub origin_index: usize,
+    pub press_pos: Point<f64, Logical>,
+    pub current_pos: Point<f64, Logical>,
+    pub grab_offset: Point<f64, Logical>,
+    pub dragging: bool,
+}
+
 #[derive(Debug)]
 pub struct IvyState<BackendData: Backend + 'static> {
     pub backend_data: BackendData,
@@ -337,6 +348,11 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub show_window_preview: bool,
     /// Horizontal scroll offset (logical px) for the 3x2 overview grid when > 6 windows.
     pub overview_scroll_x: f64,
+    /// Active pointer press / drag state inside Mission Control.
+    pub overview_drag: Option<OverviewDragState>,
+    /// Pre-rendered `×` badge buffers for Mission Control cards (normal & hovered).
+    pub overview_close_btn_normal: smithay::backend::renderer::element::memory::MemoryRenderBuffer,
+    pub overview_close_btn_hover: smithay::backend::renderer::element::memory::MemoryRenderBuffer,
 
     /// Autohide da barra superior (layer `Top`): visível só com o ponteiro
     /// no topo do output, estilo fullscreen do macOS.
@@ -928,6 +944,9 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             clock,
             show_window_preview: false,
             overview_scroll_x: 0.0,
+            overview_drag: None,
+            overview_close_btn_normal: crate::drawing::create_overview_close_button_buffer(false),
+            overview_close_btn_hover: crate::drawing::create_overview_close_button_buffer(true),
             menu_bar_visible: true,
             hidden_menu_layers: Vec::new(),
             fullscreen_windows: Vec::new(),
@@ -939,6 +958,17 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             active_app_watchers: Vec::new(),
             last_active_app_json: None,
         }
+    }
+
+    pub fn overview_drag_visual(&self) -> Option<crate::render::OverviewDragVisual> {
+        let drag = self.overview_drag.as_ref()?;
+        if !drag.dragging {
+            return None;
+        }
+        Some(crate::render::OverviewDragVisual {
+            index: drag.origin_index,
+            loc: (drag.current_pos - drag.grab_offset).to_i32_round(),
+        })
     }
 
     pub fn should_show_system_close_button(&self) -> bool {

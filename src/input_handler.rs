@@ -413,19 +413,46 @@ impl<BackendData: Backend> IvyState<BackendData> {
         let serial = SCOUNTER.next_serial();
         let button = evt.button_code();
         let state = wl_pointer::ButtonState::from(evt.state());
+        let pos = self.pointer.current_location();
+
+        // Interação no Mission Control: botão `×` faz force-kill, drag reordena,
+        // clique curto seleciona o app da célula e sai.
+        if self.show_window_preview {
+            const BTN_LEFT: u32 = 0x110;
+            match state {
+                wl_pointer::ButtonState::Pressed if button == BTN_LEFT => {
+                    if let Some((idx, cell, window, hit_close)) = self.overview_hit_test(pos) {
+                        if hit_close {
+                            self.force_kill_window(&window);
+                        } else {
+                            self.overview_drag = Some(crate::state::OverviewDragState {
+                                window,
+                                origin_index: idx,
+                                press_pos: pos,
+                                current_pos: pos,
+                                grab_offset: pos - cell.loc.to_f64(),
+                                dragging: false,
+                            });
+                        }
+                    } else {
+                        self.set_overview(false, false);
+                    }
+                }
+                wl_pointer::ButtonState::Released if button == BTN_LEFT => {
+                    if let Some(drag) = self.overview_drag.take() {
+                        if !drag.dragging {
+                            self.set_overview(false, false);
+                            self.activate_window(drag.window);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
 
         if wl_pointer::ButtonState::Pressed == state {
-            // Clique no Mission Control: seleciona o app da célula e sai.
-            if self.show_window_preview {
-                if let Some(window) = self.window_under_preview(self.pointer.current_location()) {
-                    self.set_overview(false, false);
-                    self.activate_window(window);
-                } else {
-                    self.set_overview(false, false);
-                }
-                return;
-            }
-            self.update_keyboard_focus(self.pointer.current_location(), serial);
+            self.update_keyboard_focus(pos, serial);
         };
         let pointer = self.pointer.clone();
         pointer.button(
@@ -440,8 +467,17 @@ impl<BackendData: Backend> IvyState<BackendData> {
         pointer.frame(self);
     }
 
-    /// Return the window whose overview grid cell contains `pos`.
-    fn window_under_preview(&self, pos: Point<f64, Logical>) -> Option<smithay::desktop::Window> {
+    /// Hit-test a pointer position against the Mission Control 3x2 grid.
+    /// Returns `(index, cell_rect, window, hit_close_button)`.
+    fn overview_hit_test(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(
+        usize,
+        smithay::utils::Rectangle<i32, Logical>,
+        smithay::desktop::Window,
+        bool,
+    )> {
         let output = self.space.outputs().next()?;
         let geo = self.space.output_geometry(output)?;
         if !geo.to_f64().contains(pos) {
@@ -455,8 +491,59 @@ impl<BackendData: Backend> IvyState<BackendData> {
         windows
             .into_iter()
             .zip(cells)
-            .find(|(_, cell)| cell.to_f64().contains(pos))
-            .map(|(window, _)| window.clone())
+            .enumerate()
+            .find(|(_, (_, cell))| cell.to_f64().contains(pos))
+            .map(|(idx, (window, cell))| {
+                let hit_close = crate::render::overview_close_button_rect(cell)
+                    .to_f64()
+                    .contains(pos);
+                (idx, cell, window.clone(), hit_close)
+            })
+    }
+
+    fn update_overview_drag(&mut self, pos: Point<f64, Logical>) {
+        const OVERVIEW_DRAG_THRESHOLD_PX: f64 = 8.0;
+        if !self.show_window_preview {
+            self.overview_drag = None;
+            return;
+        }
+        if self.overview_drag.is_none() {
+            return;
+        }
+        let area = self.output_area();
+        let count = self
+            .space
+            .outputs()
+            .next()
+            .map(|o| self.space.elements_for_output(o).count())
+            .unwrap_or(0);
+        let scroll_x = self.overview_scroll_x;
+        let reorder = {
+            let Some(drag) = self.overview_drag.as_mut() else {
+                return;
+            };
+            drag.current_pos = pos;
+            if !drag.dragging {
+                let dist = (pos.x - drag.press_pos.x).hypot(pos.y - drag.press_pos.y);
+                if dist >= OVERVIEW_DRAG_THRESHOLD_PX {
+                    drag.dragging = true;
+                }
+            }
+            if !drag.dragging {
+                return;
+            }
+            let from_idx = drag.origin_index;
+            let target = crate::render::overview_drop_target_index(area, count, scroll_x, pos);
+            if let Some(target_idx) = target.filter(|&i| i != from_idx) {
+                drag.origin_index = target_idx;
+                Some((from_idx, target_idx))
+            } else {
+                None
+            }
+        };
+        if let Some((from_idx, target_idx)) = reorder {
+            self.reorder_overview_window(from_idx, target_idx);
+        }
     }
 
     fn update_keyboard_focus(&mut self, location: Point<f64, Logical>, serial: Serial) {
@@ -614,6 +701,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         let output_geo = self.space.output_geometry(output).unwrap();
         let pos = evt.position_transformed(output_geo.size) + output_geo.loc.to_f64();
         self.update_menu_bar_visibility_at(pos);
+        self.update_overview_drag(pos);
         let serial = SCOUNTER.next_serial();
         let pointer = self.pointer.clone();
         let under = self.surface_under(pos);
@@ -678,6 +766,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         pointer_location += evt.delta();
         pointer_location = self.clamp_coords(pointer_location);
         self.update_menu_bar_visibility_at(pointer_location);
+        self.update_overview_drag(pointer_location);
         let new_under = self.surface_under(pointer_location);
 
         if pointer_confined {

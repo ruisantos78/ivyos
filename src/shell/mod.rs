@@ -1027,44 +1027,176 @@ impl<BackendData: Backend> IvyState<BackendData> {
         })
     }
 
+    /// Ordered list of windows shown in Mission Control (one pass across all Spaces).
+    pub fn overview_windows(&self) -> Vec<Window> {
+        let mut windows: Vec<Window> = Vec::new();
+        for ws in &self.workspaces {
+            let mut ws_base: Vec<Window> = ws
+                .windows
+                .iter()
+                .filter(|w| w.alive() && !self.is_window_dialog(w))
+                .cloned()
+                .collect();
+            if ws_base.is_empty() {
+                ws_base = ws.windows.iter().filter(|w| w.alive()).cloned().collect();
+            }
+            windows.extend(ws_base);
+        }
+        windows
+    }
+
+    /// Re-map `self.space` so element order matches `overview_windows()`.
+    pub fn remap_overview_windows(&mut self) {
+        let windows = self.overview_windows();
+        let mapped: Vec<Window> = self.space.elements().cloned().collect();
+        for w in &mapped {
+            self.space.unmap_elem(w);
+        }
+        for window in &windows {
+            let area = self.window_area_for(window);
+            self.configure_window(window);
+            self.space.map_element(window.clone(), area.loc, false);
+        }
+    }
+
+    /// Reorder a card inside Mission Control by moving `from_idx` to `to_idx`.
+    /// When dragging a single-window Space across Spaces, the Space itself moves
+    /// so Space order stays aligned with the overview grid.
+    pub fn reorder_overview_window(&mut self, from_idx: usize, to_idx: usize) {
+        if from_idx == to_idx {
+            return;
+        }
+        let mut entries: Vec<(usize, usize)> = Vec::new();
+        let mut ws_overview_counts: Vec<usize> = Vec::with_capacity(self.workspaces.len());
+        for (ws_idx, ws) in self.workspaces.iter().enumerate() {
+            let mut idxs: Vec<usize> = ws
+                .windows
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| w.alive() && !self.is_window_dialog(w))
+                .map(|(i, _)| i)
+                .collect();
+            if idxs.is_empty() {
+                idxs = ws
+                    .windows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.alive())
+                    .map(|(i, _)| i)
+                    .collect();
+            }
+            ws_overview_counts.push(idxs.len());
+            for win_idx in idxs {
+                entries.push((ws_idx, win_idx));
+            }
+        }
+        let (Some(&(from_ws, from_win)), Some(&(to_ws, to_win))) =
+            (entries.get(from_idx), entries.get(to_idx))
+        else {
+            return;
+        };
+
+        if from_ws == to_ws {
+            let w = self.workspaces[from_ws].windows.remove(from_win);
+            let insert_at = to_win.min(self.workspaces[from_ws].windows.len());
+            self.workspaces[from_ws].windows.insert(insert_at, w);
+        } else if ws_overview_counts[from_ws] == 1 {
+            let active = self.active_workspace;
+            let ws = self.workspaces.remove(from_ws);
+            let insert_ws = to_ws.min(self.workspaces.len());
+            self.workspaces.insert(insert_ws, ws);
+            self.active_workspace = if active == from_ws {
+                insert_ws
+            } else if from_ws < active && active <= insert_ws {
+                active - 1
+            } else if insert_ws <= active && active < from_ws {
+                active + 1
+            } else {
+                active
+            };
+        } else {
+            let w = self.workspaces[from_ws].windows.remove(from_win);
+            let focused_removed = self.workspaces[from_ws]
+                .focused
+                .as_ref()
+                .is_some_and(|f| same_window(f, &w));
+            if focused_removed {
+                self.workspaces[from_ws].focused = self.workspaces[from_ws].windows.last().cloned();
+            }
+            let insert_at = to_win.min(self.workspaces[to_ws].windows.len());
+            self.workspaces[to_ws].windows.insert(insert_at, w);
+        }
+
+        self.remap_overview_windows();
+    }
+
+    /// Force-kill the Wayland client backing `window` (SIGKILL), falling back to
+    /// `xdg_toplevel::close` if the client PID cannot be resolved.
+    pub fn force_kill_window(&mut self, window: &Window) {
+        let mut killed = false;
+        if let Some(toplevel) = window.toplevel() {
+            use smithay::reexports::wayland_server::Resource;
+            if let Ok(client) = self.display_handle.get_client(toplevel.wl_surface().id()) {
+                if let Ok(creds) = client.get_credentials(&self.display_handle) {
+                    if creds.pid > 1 && creds.pid != std::process::id() as i32 {
+                        tracing::info!(pid = creds.pid, "force-killing window from overview");
+                        unsafe {
+                            libc::kill(creds.pid, libc::SIGKILL);
+                        }
+                        killed = true;
+                    }
+                }
+            }
+            if !killed {
+                tracing::warn!("could not resolve window client PID; sending graceful close");
+                toplevel.send_close();
+            }
+        }
+
+        for ws in &mut self.workspaces {
+            ws.windows.retain(|w| !same_window(w, window));
+            if ws
+                .focused
+                .as_ref()
+                .is_some_and(|f| !ws.windows.iter().any(|w| same_window(w, f)))
+            {
+                ws.focused = ws.windows.last().cloned();
+            }
+        }
+        self.space.unmap_elem(window);
+        self.overview_drag = None;
+        self.cleanup_workspaces();
+
+        if self.show_window_preview {
+            let remaining = self.overview_windows();
+            if remaining.is_empty() {
+                self.set_overview(false, false);
+            } else {
+                let area = self.output_area();
+                let max_scroll = crate::render::overview_max_scroll_x(area, remaining.len());
+                self.overview_scroll_x = self.overview_scroll_x.clamp(0.0, max_scroll);
+                self.remap_overview_windows();
+            }
+        }
+    }
+
     /// Mission Control: map all apps across all Spaces for thumbnail preview
-    /// (rendered in an iPadOS-style 3x2 grid by `render::space_preview_elements`), or
+    /// (rendered in an iPadOS-style 3x2 grid by `render::output_elements`), or
     /// return to normal view (only the focused app).
-    /// Window sizes are preserved; `space_preview_elements` scales thumbnails.
+    /// Window sizes are preserved; `output_elements` scales thumbnails.
     pub fn set_overview(&mut self, on: bool, _grid: bool) {
         self.finish_transition_instant();
         self.overview_scroll_x = 0.0;
+        self.overview_drag = None;
         if on {
-            let mut windows: Vec<Window> = Vec::new();
-            for ws in &self.workspaces {
-                let mut ws_base: Vec<Window> = ws
-                    .windows
-                    .iter()
-                    .filter(|w| w.alive() && !self.is_window_dialog(w))
-                    .cloned()
-                    .collect();
-                if ws_base.is_empty() {
-                    ws_base = ws.windows.iter().filter(|w| w.alive()).cloned().collect();
-                }
-                windows.extend(ws_base);
-            }
+            let windows = self.overview_windows();
             if windows.is_empty() {
                 self.show_window_preview = false;
                 self.sync_close_button_watchers();
                 return;
             }
             self.show_window_preview = true;
-            let mapped: Vec<Window> = self.space.elements().cloned().collect();
-            for w in &mapped {
-                if !windows.iter().any(|x| same_window(x, w)) {
-                    self.space.unmap_elem(w);
-                }
-            }
-            for window in &windows {
-                let area = self.window_area_for(window);
-                self.configure_window(window);
-                self.space.map_element(window.clone(), area.loc, false);
-            }
+            self.remap_overview_windows();
         } else {
             self.show_window_preview = false;
             self.map_active_focused();
@@ -1428,9 +1560,17 @@ impl<BackendData: Backend> IvyState<BackendData> {
             changed = true;
         }
         if changed && self.transition.is_none() {
-            self.map_active_focused();
-            let focused = self.focused_window();
-            self.set_keyboard_focus(focused.as_ref());
+            if self.show_window_preview {
+                if self.overview_windows().is_empty() {
+                    self.set_overview(false, false);
+                } else {
+                    self.remap_overview_windows();
+                }
+            } else {
+                self.map_active_focused();
+                let focused = self.focused_window();
+                self.set_keyboard_focus(focused.as_ref());
+            }
         }
         self.sync_close_button_watchers();
     }
