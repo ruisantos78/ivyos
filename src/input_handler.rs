@@ -306,12 +306,23 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     cloned
                 });
                 if let Some(surface) = surface {
+                    if !crate::shell::surface_has_buffer(surface.wl_surface()) {
+                        continue;
+                    }
                     keyboard.set_focus(self, Some(surface.wl_surface().clone()), serial);
                     let action = keyboard
                         .input(self, keycode, state, serial, time, |_, modifiers, handle| {
                             if state == KeyState::Pressed {
+                                let keysym = handle.modified_sym();
+                                if modifiers.logo
+                                    && !modifiers.ctrl
+                                    && !modifiers.alt
+                                    && keysym == Keysym::space
+                                {
+                                    suppressed_keys.push(keycode);
+                                    return FilterResult::Intercept(KeyAction::LaunchLauncher);
+                                }
                                 if macos_shortcuts {
-                                    let keysym = handle.modified_sym();
                                     if let Some(act) =
                                         match_macos_edit_shortcut(*modifiers, keysym, keycode)
                                     {

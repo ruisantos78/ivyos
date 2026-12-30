@@ -287,7 +287,7 @@ static void run_argv_async(NetworkMenu *app, const char *const *argv,
         &err);
     if (!proc) {
         if (cb && !app->quitting) {
-            cb(app, FALSE, "", err ? err->message : "Falha ao executar comando", user_data);
+            cb(app, FALSE, "", err ? err->message : "Failed to run command", user_data);
         }
         g_clear_error(&err);
         return;
@@ -368,7 +368,7 @@ static void wifi_hide_password_card(NetworkMenu *app) {
     g_clear_pointer(&app->wifi_pwd_target, g_free);
     gtk_entry_set_text(GTK_ENTRY(app->wifi_pwd_entry), "");
     gtk_entry_set_visibility(GTK_ENTRY(app->wifi_pwd_entry), FALSE);
-    gtk_button_set_label(GTK_BUTTON(app->wifi_pwd_toggle), "Mostrar");
+    gtk_button_set_label(GTK_BUTTON(app->wifi_pwd_toggle), "Show");
     gtk_widget_hide(app->wifi_pwd_card);
 }
 
@@ -376,13 +376,13 @@ static void wifi_show_password_card(NetworkMenu *app, const char *ssid, const ch
     g_free(app->wifi_pwd_target);
     app->wifi_pwd_target = g_strdup(ssid);
 
-    char *title = g_strdup_printf("Senha para %s", ssid);
+    char *title = g_strdup_printf("Password for %s", ssid);
     gtk_label_set_text(GTK_LABEL(app->wifi_pwd_label), title);
     g_free(title);
 
     gtk_entry_set_text(GTK_ENTRY(app->wifi_pwd_entry), "");
     gtk_entry_set_visibility(GTK_ENTRY(app->wifi_pwd_entry), FALSE);
-    gtk_button_set_label(GTK_BUTTON(app->wifi_pwd_toggle), "Mostrar");
+    gtk_button_set_label(GTK_BUTTON(app->wifi_pwd_toggle), "Show");
     gtk_widget_show_all(app->wifi_pwd_card);
     gtk_widget_grab_focus(app->wifi_pwd_entry);
 
@@ -406,11 +406,11 @@ static void on_wifi_action_done(NetworkMenu *app, gboolean ok, const char *out,
         return;
     }
 
-    char *msg = g_strdup(err_buf ? err_buf : "Erro na operação de Wi-Fi");
+    char *msg = g_strdup(err_buf ? err_buf : "Wi-Fi operation error");
     g_strstrip(msg);
     if (msg[0] == '\0') {
         g_free(msg);
-        msg = g_strdup("Falha ao conectar à rede");
+        msg = g_strdup("Failed to connect to network");
     }
     set_status(app, msg, TRUE);
     g_free(msg);
@@ -441,16 +441,16 @@ static void on_wifi_saved_connect_done(NetworkMenu *app, gboolean ok, const char
     g_free(lower);
 
     if (needs_secret) {
-        wifi_show_password_card(app, ssid, "Autenticação necessária — digite a senha.");
+        wifi_show_password_card(app, ssid, "Authentication required — enter password.");
     } else {
-        set_status(app, msg[0] ? msg : "Não foi possível conectar à rede salva.", TRUE);
+        set_status(app, msg[0] ? msg : "Could not connect to saved network.", TRUE);
     }
     g_free(msg);
     g_free(ssid);
 }
 
 static void wifi_connect_open(NetworkMenu *app, const char *ssid) {
-    char *msg = g_strdup_printf("Conectando a %s...", ssid);
+    char *msg = g_strdup_printf("Connecting to %s...", ssid);
     set_status(app, msg, FALSE);
     g_free(msg);
 
@@ -459,7 +459,7 @@ static void wifi_connect_open(NetworkMenu *app, const char *ssid) {
 }
 
 static void wifi_connect_saved(NetworkMenu *app, const char *ssid) {
-    char *msg = g_strdup_printf("Conectando a %s...", ssid);
+    char *msg = g_strdup_printf("Connecting to %s...", ssid);
     set_status(app, msg, FALSE);
     g_free(msg);
 
@@ -475,10 +475,10 @@ static void on_wifi_pwd_submit(GtkWidget *widget, gpointer user_data) {
     }
     const char *pwd = gtk_entry_get_text(GTK_ENTRY(app->wifi_pwd_entry));
     if (!pwd || pwd[0] == '\0') {
-        set_status(app, "Digite a senha da rede.", TRUE);
+        set_status(app, "Enter the network password.", TRUE);
         return;
     }
-    char *msg = g_strdup_printf("Conectando a %s...", app->wifi_pwd_target);
+    char *msg = g_strdup_printf("Connecting to %s...", app->wifi_pwd_target);
     set_status(app, msg, FALSE);
     g_free(msg);
 
@@ -499,7 +499,7 @@ static void on_wifi_pwd_toggle(GtkButton *btn, gpointer user_data) {
     NetworkMenu *app = user_data;
     gboolean vis = gtk_entry_get_visibility(GTK_ENTRY(app->wifi_pwd_entry));
     gtk_entry_set_visibility(GTK_ENTRY(app->wifi_pwd_entry), !vis);
-    gtk_button_set_label(btn, vis ? "Mostrar" : "Ocultar");
+    gtk_button_set_label(btn, vis ? "Show" : "Hide");
 }
 
 static void on_wifi_disconnect_clicked(GtkButton *btn, gpointer user_data) {
@@ -511,7 +511,7 @@ static void on_wifi_disconnect_clicked(GtkButton *btn, gpointer user_data) {
     if (!target || target[0] == '\0') {
         return;
     }
-    set_status(app, "Desconectando...", FALSE);
+    set_status(app, "Disconnecting...", FALSE);
     const char *argv[] = {"nmcli", "connection", "down", target, NULL};
     run_argv_async(app, argv, on_wifi_action_done, GINT_TO_POINTER(0));
 }
@@ -525,7 +525,7 @@ static void on_wifi_forget_clicked(GtkButton *btn, gpointer user_data) {
     if (!target || target[0] == '\0') {
         return;
     }
-    set_status(app, "Removendo rede salva...", FALSE);
+    set_status(app, "Removing saved network...", FALSE);
     const char *argv[] = {"nmcli", "connection", "delete", "id", target, NULL};
     run_argv_async(app, argv, on_wifi_action_done, GINT_TO_POINTER(0));
 }
@@ -571,8 +571,8 @@ static GtkWidget *make_wifi_row(NetworkMenu *app, WifiNet *net) {
     gtk_style_context_add_class(gtk_widget_get_style_context(name_lbl), "net-row-title");
 
     const char *sub_text = net->saved
-                               ? "Salva"
-                               : (wifi_is_open(net->security) ? "Aberta" : net->security);
+                               ? "Saved"
+                               : (wifi_is_open(net->security) ? "Open" : net->security);
     GtkWidget *sub_lbl = gtk_label_new(sub_text);
     gtk_label_set_xalign(GTK_LABEL(sub_lbl), 0.0);
     gtk_label_set_ellipsize(GTK_LABEL(sub_lbl), PANGO_ELLIPSIZE_END);
@@ -619,7 +619,7 @@ static void wifi_render_snapshot(NetworkMenu *app) {
         gtk_widget_hide(app->wifi_active_card);
         wifi_hide_password_card(app);
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_empty_label("Wi-Fi desativado"), FALSE, FALSE, 0);
+                           make_empty_label("Wi-Fi is Off"), FALSE, FALSE, 0);
         gtk_widget_show_all(app->list_box);
         return;
     }
@@ -706,9 +706,9 @@ static void wifi_render_snapshot(NetworkMenu *app) {
         gtk_label_set_text(GTK_LABEL(app->wifi_active_ssid), active_net->ssid);
         char sub[64];
         if (wifi_is_open(active_net->security)) {
-            snprintf(sub, sizeof(sub), "Conectada • %d%% • Aberta", active_net->signal);
+            snprintf(sub, sizeof(sub), "Connected • %d%% • Open", active_net->signal);
         } else {
-            snprintf(sub, sizeof(sub), "Conectada • %d%% • %s", active_net->signal, active_net->security);
+            snprintf(sub, sizeof(sub), "Connected • %d%% • %s", active_net->signal, active_net->security);
         }
         gtk_label_set_text(GTK_LABEL(app->wifi_active_sub), sub);
         gtk_widget_show_all(app->wifi_active_card);
@@ -719,13 +719,13 @@ static void wifi_render_snapshot(NetworkMenu *app) {
     if (nets->len == 0) {
         gtk_box_pack_start(
             GTK_BOX(app->list_box),
-            make_empty_label(active_net ? "Nenhuma outra rede disponível"
-                                        : (app->wifi_scanning ? "Procurando redes..."
-                                                              : "Nenhuma rede encontrada")),
+            make_empty_label(active_net ? "No other networks available"
+                                        : (app->wifi_scanning ? "Scanning networks..."
+                                                              : "No networks found")),
             FALSE, FALSE, 0);
     } else {
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_section_label("Redes disponíveis"), FALSE, FALSE, 0);
+                           make_section_label("Available Networks"), FALSE, FALSE, 0);
         for (guint i = 0; i < nets->len; i++) {
             WifiNet *n = g_ptr_array_index(nets, i);
             gtk_box_pack_start(GTK_BOX(app->list_box), make_wifi_row(app, n), FALSE, FALSE, 0);
@@ -852,7 +852,7 @@ static void wifi_trigger_rescan(NetworkMenu *app, gboolean show_msg) {
     }
     app->wifi_scanning = TRUE;
     if (show_msg) {
-        set_status(app, "Escaneando redes...", FALSE);
+        set_status(app, "Scanning networks...", FALSE);
     }
     const char *argv[] = {"nmcli", "device", "wifi", "rescan", NULL};
     run_argv_async(app, argv, on_wifi_rescan_done, NULL);
@@ -872,7 +872,7 @@ static void on_wifi_radio_toggle_done(NetworkMenu *app, gboolean ok, const char 
     (void)out;
     gboolean want_on = GPOINTER_TO_INT(user_data) != 0;
     if (!ok) {
-        char *msg = g_strdup(err_buf ? err_buf : "Falha ao alterar estado do Wi-Fi");
+        char *msg = g_strdup(err_buf ? err_buf : "Failed to change Wi-Fi state");
         g_strstrip(msg);
         set_status(app, msg, TRUE);
         g_free(msg);
@@ -883,7 +883,7 @@ static void on_wifi_radio_toggle_done(NetworkMenu *app, gboolean ok, const char 
         if (app->wifi_on_timer) {
             g_source_remove(app->wifi_on_timer);
         }
-        set_status(app, "Ativando Wi-Fi...", FALSE);
+        set_status(app, "Enabling Wi-Fi...", FALSE);
         app->wifi_on_timer = g_timeout_add(800, on_wifi_power_on_delayed, app);
     } else {
         set_status(app, NULL, FALSE);
@@ -1143,7 +1143,7 @@ static void on_bt_start_discovery_done(GObject *source, GAsyncResult *res, gpoin
         bt_stop_scan_timers(app);
     } else {
         app->bt_we_started_scan = TRUE;
-        set_status(app, "Procurando dispositivos próximos...", FALSE);
+        set_status(app, "Scanning for nearby devices...", FALSE);
         bt_stop_scan_timers(app);
         app->bt_refresh_timer = g_timeout_add(1500, on_bt_periodic_refresh, app);
         app->bt_scan_stop_timer = g_timeout_add(20000, on_bt_scan_timeout, app);
@@ -1155,7 +1155,7 @@ static void bt_start_discovery(NetworkMenu *app) {
     if (!app->sys_bus || !app->bt_adapter_path || !app->bt_powered) {
         return;
     }
-    set_status(app, "Iniciando busca...", FALSE);
+    set_status(app, "Starting scan...", FALSE);
     g_dbus_connection_call(
         app->sys_bus, "org.bluez", app->bt_adapter_path,
         "org.bluez.Adapter1", "StartDiscovery", NULL, NULL,
@@ -1212,7 +1212,7 @@ static void on_bt_pair_done(GObject *source, GAsyncResult *res, gpointer data) {
     }
     g_clear_error(&err);
 
-    char *msg = g_strdup_printf("Conectando a %s...", act->label);
+    char *msg = g_strdup_printf("Connecting to %s...", act->label);
     set_status(act->app, msg, FALSE);
     g_free(msg);
 
@@ -1234,10 +1234,10 @@ static void on_bt_connect_clicked(GtkButton *btn, gpointer user_data) {
     BtDevAction *act = g_new0(BtDevAction, 1);
     act->app = app;
     act->path = g_strdup(path);
-    act->label = g_strdup(label ? label : "dispositivo");
+    act->label = g_strdup(label ? label : "device");
 
     if (connected) {
-        char *msg = g_strdup_printf("Desconectando %s...", act->label);
+        char *msg = g_strdup_printf("Disconnecting %s...", act->label);
         set_status(app, msg, FALSE);
         g_free(msg);
         g_dbus_connection_call(
@@ -1246,7 +1246,7 @@ static void on_bt_connect_clicked(GtkButton *btn, gpointer user_data) {
             G_DBUS_CALL_FLAGS_NONE, 10000, app->cancellable,
             on_bt_simple_call_done, act);
     } else if (paired) {
-        char *msg = g_strdup_printf("Conectando a %s...", act->label);
+        char *msg = g_strdup_printf("Connecting to %s...", act->label);
         set_status(app, msg, FALSE);
         g_free(msg);
         g_dbus_connection_call(
@@ -1255,7 +1255,7 @@ static void on_bt_connect_clicked(GtkButton *btn, gpointer user_data) {
             G_DBUS_CALL_FLAGS_NONE, 15000, app->cancellable,
             on_bt_simple_call_done, act);
     } else {
-        char *msg = g_strdup_printf("Pareando com %s...", act->label);
+        char *msg = g_strdup_printf("Pairing with %s...", act->label);
         set_status(app, msg, FALSE);
         g_free(msg);
         /* Marca Trusted = true (best-effort assíncrono) */
@@ -1282,9 +1282,9 @@ static void on_bt_remove_clicked(GtkButton *btn, gpointer user_data) {
     BtDevAction *act = g_new0(BtDevAction, 1);
     act->app = app;
     act->path = g_strdup(path);
-    act->label = g_strdup(label ? label : "dispositivo");
+    act->label = g_strdup(label ? label : "device");
 
-    set_status(app, "Removendo dispositivo...", FALSE);
+    set_status(app, "Removing device...", FALSE);
     g_dbus_connection_call(
         app->sys_bus, "org.bluez", app->bt_adapter_path,
         "org.bluez.Adapter1", "RemoveDevice",
@@ -1297,7 +1297,7 @@ static GtkWidget *make_bt_row(NetworkMenu *app, GtkIconTheme *theme, BtDevice *d
     const char *title = (dev->alias && dev->alias[0])
                             ? dev->alias
                             : ((dev->name && dev->name[0]) ? dev->name : dev->address);
-    if (!title) title = "Dispositivo";
+    if (!title) title = "Device";
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_style_context_add_class(gtk_widget_get_style_context(row), "net-row-box");
@@ -1318,14 +1318,14 @@ static GtkWidget *make_bt_row(NetworkMenu *app, GtkIconTheme *theme, BtDevice *d
     char sub[80];
     if (dev->connected) {
         if (dev->has_battery) {
-            snprintf(sub, sizeof(sub), "Conectado • %u%%", (unsigned)dev->battery_pct);
+            snprintf(sub, sizeof(sub), "Connected • %u%%", (unsigned)dev->battery_pct);
         } else {
-            snprintf(sub, sizeof(sub), "Conectado");
+            snprintf(sub, sizeof(sub), "Connected");
         }
     } else if (dev->paired) {
-        snprintf(sub, sizeof(sub), "Pareado");
+        snprintf(sub, sizeof(sub), "Paired");
     } else {
-        snprintf(sub, sizeof(sub), "%s", dev->address ? dev->address : "Disponível");
+        snprintf(sub, sizeof(sub), "%s", dev->address ? dev->address : "Available");
     }
     GtkWidget *sub_lbl = gtk_label_new(sub);
     gtk_label_set_xalign(GTK_LABEL(sub_lbl), 0.0);
@@ -1336,7 +1336,7 @@ static GtkWidget *make_bt_row(NetworkMenu *app, GtkIconTheme *theme, BtDevice *d
     gtk_box_pack_start(GTK_BOX(vbox), sub_lbl, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), vbox, TRUE, TRUE, 0);
 
-    GtkWidget *action_btn = gtk_button_new_with_label(dev->connected ? "Desconectar" : "Conectar");
+    GtkWidget *action_btn = gtk_button_new_with_label(dev->connected ? "Disconnect" : "Connect");
     gtk_style_context_add_class(gtk_widget_get_style_context(action_btn), "net-pill");
     if (dev->connected) {
         gtk_style_context_add_class(gtk_widget_get_style_context(action_btn), "accent");
@@ -1350,7 +1350,7 @@ static GtkWidget *make_bt_row(NetworkMenu *app, GtkIconTheme *theme, BtDevice *d
 
     if (dev->paired) {
         GtkWidget *rm_btn = gtk_button_new_with_label("×");
-        gtk_widget_set_tooltip_text(rm_btn, "Esquecer dispositivo");
+        gtk_widget_set_tooltip_text(rm_btn, "Forget device");
         gtk_style_context_add_class(gtk_widget_get_style_context(rm_btn), "net-pill");
         gtk_style_context_add_class(gtk_widget_get_style_context(rm_btn), "danger");
         g_object_set_data_full(G_OBJECT(rm_btn), "dev-path", g_strdup(dev->path), g_free);
@@ -1375,10 +1375,10 @@ static void on_bt_objects_cb(GObject *source, GAsyncResult *res, gpointer data) 
     clear_container(GTK_CONTAINER(app->list_box));
 
     if (!result) {
-        set_status(app, err ? err->message : "Erro ao consultar BlueZ", TRUE);
+        set_status(app, err ? err->message : "Error querying BlueZ", TRUE);
         g_clear_error(&err);
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_empty_label("Serviço Bluetooth indisponível"), FALSE, FALSE, 0);
+                           make_empty_label("Bluetooth service unavailable"), FALSE, FALSE, 0);
         gtk_widget_show_all(app->list_box);
         return;
     }
@@ -1455,12 +1455,12 @@ static void on_bt_objects_cb(GObject *source, GAsyncResult *res, gpointer data) 
     gtk_widget_set_sensitive(app->power_switch, app->bt_adapter_path != NULL);
     gtk_widget_set_sensitive(app->header_action_btn, app->bt_adapter_path != NULL && app->bt_powered);
     gtk_button_set_label(GTK_BUTTON(app->header_action_btn),
-                         app->bt_discovering ? "Parar" : "Procurar");
+                         app->bt_discovering ? "Stop" : "Scan");
     app->updating_switch = FALSE;
 
     if (!app->bt_adapter_path) {
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_empty_label("Nenhum adaptador Bluetooth encontrado"),
+                           make_empty_label("No Bluetooth adapter found"),
                            FALSE, FALSE, 0);
         gtk_widget_show_all(app->list_box);
         g_ptr_array_unref(devices);
@@ -1469,7 +1469,7 @@ static void on_bt_objects_cb(GObject *source, GAsyncResult *res, gpointer data) 
 
     if (!app->bt_powered) {
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_empty_label("Bluetooth desativado"), FALSE, FALSE, 0);
+                           make_empty_label("Bluetooth is Off"), FALSE, FALSE, 0);
         gtk_widget_show_all(app->list_box);
         g_ptr_array_unref(devices);
         return;
@@ -1493,13 +1493,13 @@ static void on_bt_objects_cb(GObject *source, GAsyncResult *res, gpointer data) 
         gtk_box_pack_start(
             GTK_BOX(app->list_box),
             make_empty_label(app->bt_discovering
-                                 ? "Procurando dispositivos próximos..."
-                                 : "Nenhum dispositivo encontrado — clique em Procurar"),
+                                 ? "Scanning for nearby devices..."
+                                 : "No devices found — click Scan"),
             FALSE, FALSE, 0);
     } else {
         if (my_devs->len > 0) {
             gtk_box_pack_start(GTK_BOX(app->list_box),
-                               make_section_label("Meus dispositivos"), FALSE, FALSE, 0);
+                               make_section_label("My Devices"), FALSE, FALSE, 0);
             for (guint i = 0; i < my_devs->len; i++) {
                 gtk_box_pack_start(GTK_BOX(app->list_box),
                                    make_bt_row(app, theme, g_ptr_array_index(my_devs, i)),
@@ -1508,7 +1508,7 @@ static void on_bt_objects_cb(GObject *source, GAsyncResult *res, gpointer data) 
         }
         if (nearby_devs->len > 0) {
             gtk_box_pack_start(GTK_BOX(app->list_box),
-                               make_section_label("Dispositivos próximos"), FALSE, FALSE, 0);
+                               make_section_label("Nearby Devices"), FALSE, FALSE, 0);
             for (guint i = 0; i < nearby_devs->len; i++) {
                 gtk_box_pack_start(GTK_BOX(app->list_box),
                                    make_bt_row(app, theme, g_ptr_array_index(nearby_devs, i)),
@@ -1527,7 +1527,7 @@ static void bt_refresh(NetworkMenu *app) {
     if (!app->sys_bus) {
         clear_container(GTK_CONTAINER(app->list_box));
         gtk_box_pack_start(GTK_BOX(app->list_box),
-                           make_empty_label("D-Bus do sistema indisponível"), FALSE, FALSE, 0);
+                           make_empty_label("System D-Bus unavailable"), FALSE, FALSE, 0);
         gtk_widget_show_all(app->list_box);
         return;
     }
@@ -1958,10 +1958,10 @@ int main(int argc, char **argv) {
 
     if (mode == MODE_WIFI) {
         app.header_action_btn = gtk_button_new_from_icon_name("view-refresh-symbolic", GTK_ICON_SIZE_MENU);
-        gtk_widget_set_tooltip_text(app.header_action_btn, "Atualizar redes");
+        gtk_widget_set_tooltip_text(app.header_action_btn, "Refresh networks");
         gtk_style_context_add_class(gtk_widget_get_style_context(app.header_action_btn), "net-icon-btn");
     } else {
-        app.header_action_btn = gtk_button_new_with_label("Procurar");
+        app.header_action_btn = gtk_button_new_with_label("Scan");
         gtk_style_context_add_class(gtk_widget_get_style_context(app.header_action_btn), "net-pill");
     }
 
@@ -2006,8 +2006,8 @@ int main(int argc, char **argv) {
         gtk_box_pack_start(GTK_BOX(ainfo), atext, TRUE, TRUE, 0);
 
         GtkWidget *abtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *disc_btn = gtk_button_new_with_label("Desconectar");
-        GtkWidget *forget_btn = gtk_button_new_with_label("Esquecer");
+        GtkWidget *disc_btn = gtk_button_new_with_label("Disconnect");
+        GtkWidget *forget_btn = gtk_button_new_with_label("Forget");
         gtk_style_context_add_class(gtk_widget_get_style_context(disc_btn), "net-pill");
         gtk_style_context_add_class(gtk_widget_get_style_context(forget_btn), "net-pill");
         gtk_style_context_add_class(gtk_widget_get_style_context(forget_btn), "danger");
@@ -2026,7 +2026,7 @@ int main(int argc, char **argv) {
         gtk_widget_set_no_show_all(app.wifi_pwd_card, TRUE);
         gtk_style_context_add_class(gtk_widget_get_style_context(app.wifi_pwd_card), "net-card");
 
-        app.wifi_pwd_label = gtk_label_new("Senha");
+        app.wifi_pwd_label = gtk_label_new("Password");
         gtk_label_set_xalign(GTK_LABEL(app.wifi_pwd_label), 0.0);
         gtk_label_set_ellipsize(GTK_LABEL(app.wifi_pwd_label), PANGO_ELLIPSIZE_END);
         gtk_style_context_add_class(gtk_widget_get_style_context(app.wifi_pwd_label), "net-row-title");
@@ -2034,16 +2034,16 @@ int main(int argc, char **argv) {
         GtkWidget *entry_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         app.wifi_pwd_entry = gtk_entry_new();
         gtk_entry_set_visibility(GTK_ENTRY(app.wifi_pwd_entry), FALSE);
-        gtk_entry_set_placeholder_text(GTK_ENTRY(app.wifi_pwd_entry), "Digite a senha...");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(app.wifi_pwd_entry), "Enter password...");
         gtk_style_context_add_class(gtk_widget_get_style_context(app.wifi_pwd_entry), "net-pwd");
-        app.wifi_pwd_toggle = gtk_button_new_with_label("Mostrar");
+        app.wifi_pwd_toggle = gtk_button_new_with_label("Show");
         gtk_style_context_add_class(gtk_widget_get_style_context(app.wifi_pwd_toggle), "net-pill");
         gtk_box_pack_start(GTK_BOX(entry_row), app.wifi_pwd_entry, TRUE, TRUE, 0);
         gtk_box_pack_start(GTK_BOX(entry_row), app.wifi_pwd_toggle, FALSE, FALSE, 0);
 
         GtkWidget *pbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *cancel_btn = gtk_button_new_with_label("Cancelar");
-        GtkWidget *connect_btn = gtk_button_new_with_label("Conectar");
+        GtkWidget *cancel_btn = gtk_button_new_with_label("Cancel");
+        GtkWidget *connect_btn = gtk_button_new_with_label("Connect");
         gtk_style_context_add_class(gtk_widget_get_style_context(cancel_btn), "net-pill");
         gtk_style_context_add_class(gtk_widget_get_style_context(connect_btn), "net-pill");
         gtk_style_context_add_class(gtk_widget_get_style_context(connect_btn), "accent");

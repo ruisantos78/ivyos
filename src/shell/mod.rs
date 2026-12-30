@@ -210,6 +210,38 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
         if zone_changed && self.transition.is_none() && !self.show_window_preview {
             self.map_active_focused();
         }
+        // Auto-focus exclusive Top/Overlay layer surfaces (e.g. Vicinae, fuzzel)
+        // as soon as they commit a buffer, and restore app focus when hidden.
+        let layer_info = self.space.outputs().find_map(|o| {
+            let map = layer_map_for_output(o);
+            let _layer = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)?;
+            let cached = with_states(surface, |states| {
+                *states.cached_state.get::<LayerSurfaceCachedState>().current()
+            });
+            Some((cached.layer, cached.keyboard_interactivity))
+        });
+        if let Some((layer, interactivity)) = layer_info {
+            if matches!(layer, Layer::Top | Layer::Overlay) {
+                let has_buffer = surface_has_buffer(surface);
+                if interactivity == KeyboardInteractivity::Exclusive && has_buffer {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        if keyboard.current_focus().as_ref() != Some(surface) {
+                            let serial = SERIAL_COUNTER.next_serial();
+                            keyboard.set_focus(self, Some(surface.clone()), serial);
+                        }
+                    }
+                } else if (interactivity == KeyboardInteractivity::None || !has_buffer)
+                    && self
+                        .seat
+                        .get_keyboard()
+                        .and_then(|kb| kb.current_focus())
+                        .as_ref()
+                        == Some(surface)
+                {
+                    self.refocus_active_window();
+                }
+            }
+        }
         self.sync_close_button_watchers();
     }
 }
@@ -827,16 +859,19 @@ impl<BackendData: Backend> IvyState<BackendData> {
             {
                 let map = layer_map_for_output(output);
                 for layer in map.layers_on(Layer::Top) {
-                    let exclusive = with_states(layer.wl_surface(), |states| {
+                    let interactivity = with_states(layer.wl_surface(), |states| {
                         states
                             .cached_state
                             .get::<LayerSurfaceCachedState>()
                             .current()
                             .keyboard_interactivity
-                            == KeyboardInteractivity::Exclusive
                     });
-                    if exclusive {
-                        // Never auto-hide or measure exclusive overlays (e.g. Vicinae/fuzzel) as the menu bar.
+                    let ns = layer.namespace();
+                    if interactivity != KeyboardInteractivity::None
+                        || ns == "vicinae"
+                        || ns == "launcher"
+                    {
+                        // Never auto-hide or measure interactive overlays (e.g. Vicinae/fuzzel) as the menu bar.
                         continue;
                     }
                     layers.push(layer.clone());
@@ -1097,6 +1132,14 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.workspaces = kept;
         self.active_workspace = new_active;
     }
+}
+
+/// Return true if the Wayland surface currently has an attached buffer.
+pub fn surface_has_buffer(surface: &WlSurface) -> bool {
+    smithay::backend::renderer::utils::with_renderer_surface_state(surface, |state| {
+        state.buffer().is_some()
+    })
+    .unwrap_or(false)
 }
 
 fn ensure_initial_configure(
