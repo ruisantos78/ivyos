@@ -189,6 +189,14 @@ defaults (US-Intl, tap+natural scroll, foot/fuzzel de autostart `foot`).
 - Arquivos copiados do Anvil têm `#[cfg(feature = "debug")]`/`"xwayland"`
   mortos/inativos — não assuma que estão ligados.
 
+## Git & PR Workflow
+
+- Create a separate branch from `master` for each distinct task (e.g. `feat/<slug>`, `fix/<slug>`).
+- After verifying changes, automatically commit, push, and open a Pull Request targeting `master` on `https://git.rscs.pt/ruisantos/ivyos`.
+- **Never merge a PR** until the user explicitly approves it.
+- When calling the Gitea REST API (`https://git.rscs.pt/api/v1/repos/ruisantos/ivyos/pulls`), authenticate with the token from `origin` without ever printing it, and always set a custom `User-Agent` header (e.g. `ivy-git-cli/1.0`) to avoid Cloudflare HTTP 403 Error 1010.
+- Never commit API keys or secrets (keep local credentials such as `~/.config/ivy/ai.json` outside git with `chmod 600` and verify `git diff --cached` before committing).
+
 ## Language Policy
 
 This project documentation is primarily in **English**. Technical decisions, configuration options, and code comments use English to ensure clarity and consistency across contributors.
