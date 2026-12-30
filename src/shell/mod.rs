@@ -41,7 +41,7 @@ use smithay::{
                 LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler,
                 WlrLayerShellState,
             },
-            xdg::{PopupSurface, XdgToplevelSurfaceData},
+            xdg::{PopupSurface, SurfaceCachedState, XdgToplevelSurfaceData},
         },
     },
 };
@@ -107,6 +107,85 @@ fn same_window(a: &Window, b: &Window) -> bool {
         .map(|t| t.wl_surface())
         .zip(b.toplevel().map(|t| t.wl_surface()))
         .is_some_and(|(x, y)| x == y)
+}
+
+#[derive(Debug)]
+pub struct DialogHints<'a> {
+    pub has_parent: bool,
+    pub app_id: &'a str,
+    pub title: &'a str,
+    pub min_size: Size<i32, Logical>,
+    pub max_size: Size<i32, Logical>,
+    pub output_size: Size<i32, Logical>,
+    pub extra_patterns: &'a [String],
+}
+
+/// Decide whether a newly committed `xdg_toplevel` should open as a centered
+/// floating dialog over its parent/active app instead of claiming a new Space.
+pub fn should_open_as_dialog(hints: &DialogHints<'_>) -> bool {
+    if hints.has_parent {
+        return true;
+    }
+
+    let has_max = hints.max_size.w > 0 && hints.max_size.h > 0;
+    let fixed_size = has_max
+        && hints.min_size.w > 0
+        && hints.min_size.h > 0
+        && hints.min_size == hints.max_size;
+    if fixed_size && (hints.max_size.w < hints.output_size.w || hints.max_size.h < hints.output_size.h)
+    {
+        return true;
+    }
+    if has_max
+        && hints.max_size.w <= (hints.output_size.w * 85) / 100
+        && hints.max_size.h <= (hints.output_size.h * 85) / 100
+    {
+        return true;
+    }
+
+    let app_id = hints.app_id.trim().to_ascii_lowercase();
+    let title = hints.title.trim().to_ascii_lowercase();
+
+    const DIALOG_APP_PATTERNS: &[&str] = &[
+        "polkit",
+        "pinentry",
+        "xdg-desktop-portal",
+        "gcr-prompter",
+        "ssh-askpass",
+    ];
+    if DIALOG_APP_PATTERNS.iter().any(|p| app_id.contains(p)) {
+        return true;
+    }
+
+    const BROWSER_IDS: &[&str] = &["chrome", "chromium", "brave", "vivaldi", "edge"];
+    if BROWSER_IDS.iter().any(|b| app_id.contains(b))
+        && (title.starts_with("extension:")
+            || matches!(
+                title.as_str(),
+                "bitwarden" | "open file" | "open files" | "save file" | "save as"
+            ))
+    {
+        return true;
+    }
+
+    for pat in hints.extra_patterns {
+        let p = pat.trim().to_ascii_lowercase();
+        if !p.is_empty() && (app_id.contains(&p) || title.contains(&p)) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Center a dialog of `win_size` inside `area`, clamped so its origin stays inside `area`.
+pub fn dialog_center_location(
+    area: Rectangle<i32, Logical>,
+    win_size: Size<i32, Logical>,
+) -> Point<i32, Logical> {
+    let x = area.loc.x + ((area.size.w - win_size.w.max(0)) / 2).max(0);
+    let y = area.loc.y + ((area.size.h - win_size.h.max(0)) / 2).max(0);
+    Point::from((x, y))
 }
 
 #[derive(Default)]
@@ -196,10 +275,28 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
             });
         }
 
+        if let Some(pos) = self
+            .pending_toplevels
+            .iter()
+            .position(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+        {
+            let window = self.pending_toplevels.remove(pos);
+            let (as_dialog, parent) = self.classify_window_as_dialog(&window);
+            if as_dialog {
+                self.add_dialog(window, parent);
+            } else {
+                self.add_window(window);
+            }
+        }
+
         let window = self.window_for_surface(surface);
-        let window_cfg = window
-            .as_ref()
-            .map(|w| (self.window_area_for(w).size, self.is_window_fullscreen(w)));
+        let window_cfg = window.as_ref().map(|w| {
+            (
+                self.window_area_for(w).size,
+                self.is_window_fullscreen(w),
+                self.is_window_dialog(w),
+            )
+        });
         let zone_changed = ensure_initial_configure(
             surface,
             &self.space,
@@ -209,6 +306,21 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
         );
         if zone_changed && self.transition.is_none() && !self.show_window_preview {
             self.map_active_focused();
+        }
+        if let Some(ref w) = window {
+            if self.is_window_dialog(w)
+                && self.transition.is_none()
+                && !self.show_window_preview
+                && self.space.element_location(w).is_some()
+            {
+                let desired = self.dialog_location(w);
+                if self.space.element_location(w) != Some(desired) {
+                    let is_focused = self
+                        .focused_window()
+                        .is_some_and(|f| same_window(&f, w));
+                    self.space.map_element(w.clone(), desired, is_focused);
+                }
+            }
         }
         // Auto-focus exclusive Top/Overlay layer surfaces (e.g. Vicinae, fuzzel)
         // as soon as they commit a buffer, and restore app focus when hidden.
@@ -315,17 +427,110 @@ impl<BackendData: Backend> WlrLayerShellHandler for IvyState<BackendData> {
 
 impl<BackendData: Backend> IvyState<BackendData> {
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
-        self.workspaces
+        self.pending_toplevels
             .iter()
-            .flat_map(|ws| ws.windows.iter())
             .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
             .cloned()
+            .or_else(|| {
+                self.workspaces
+                    .iter()
+                    .flat_map(|ws| ws.windows.iter())
+                    .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+                    .cloned()
+            })
             .or_else(|| {
                 self.space
                     .elements()
                     .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
                     .cloned()
             })
+    }
+
+    pub fn is_dialog_surface(&self, surface: &WlSurface) -> bool {
+        self.dialog_windows.contains_key(surface)
+    }
+
+    pub fn is_window_dialog(&self, window: &Window) -> bool {
+        window
+            .toplevel()
+            .is_some_and(|t| self.is_dialog_surface(t.wl_surface()))
+    }
+
+    pub fn dialog_location(&self, window: &Window) -> Point<i32, Logical> {
+        dialog_center_location(self.maximized_area(), window.geometry().size)
+    }
+
+    /// Return the primary non-dialog window for workspace `idx` (used as the base layer
+    /// behind floating dialogs, during Space slides, and in Mission Control).
+    pub fn base_window_in(&self, idx: usize) -> Option<Window> {
+        let ws = self.workspaces.get(idx)?;
+        if let Some(focused) = ws.focused.as_ref().filter(|w| w.alive()) {
+            if !self.is_window_dialog(focused) {
+                return Some(focused.clone());
+            }
+            if let Some(parent_surf) = focused
+                .toplevel()
+                .and_then(|t| self.dialog_windows.get(t.wl_surface()))
+                .and_then(|p| p.as_ref())
+            {
+                if let Some(parent_win) = ws
+                    .windows
+                    .iter()
+                    .find(|w| w.alive() && !self.is_window_dialog(w) && w.toplevel().is_some_and(|t| t.wl_surface() == parent_surf))
+                {
+                    return Some(parent_win.clone());
+                }
+            }
+        }
+        ws.windows
+            .iter()
+            .rev()
+            .find(|w| w.alive() && !self.is_window_dialog(w))
+            .cloned()
+    }
+
+    fn classify_window_as_dialog(&self, window: &Window) -> (bool, Option<WlSurface>) {
+        let Some(toplevel) = window.toplevel() else {
+            return (false, None);
+        };
+        let parent = toplevel.parent();
+        let surface = toplevel.wl_surface();
+        let (app_id, title, min_size, max_size) = with_states(surface, |states| {
+            let (app_id, title) = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .map(|d| {
+                    let g = d.lock().unwrap();
+                    (
+                        g.app_id.clone().unwrap_or_default(),
+                        g.title.clone().unwrap_or_default(),
+                    )
+                })
+                .unwrap_or_default();
+            let mut binding = states.cached_state.get::<SurfaceCachedState>();
+            let cached = binding.current();
+            (app_id, title, cached.min_size, cached.max_size)
+        });
+        let output_size = self.maximized_area().size;
+        let as_dialog = should_open_as_dialog(&DialogHints {
+            has_parent: parent.is_some(),
+            app_id: &app_id,
+            title: &title,
+            min_size,
+            max_size,
+            output_size,
+            extra_patterns: &self.config.behavior.dialog_rules,
+        });
+        debug!(
+            app_id = %app_id,
+            title = %title,
+            has_parent = parent.is_some(),
+            ?min_size,
+            ?max_size,
+            as_dialog,
+            "classified new toplevel"
+        );
+        (as_dialog, parent)
     }
 
     pub fn workspace_index_of(&self, window: &Window) -> Option<usize> {
@@ -392,10 +597,24 @@ impl<BackendData: Backend> IvyState<BackendData> {
         }
     }
 
-    /// Configura a janela como `Maximized` (com barra de janela/abas/botões
-    /// abaixo da barra superior) ou `Fullscreen` quando ela pediu explicitamente.
+    /// Configure a window as `Maximized`, `Fullscreen`, or floating dialog
+    /// (natural size bounded to the usable area, no maximized/fullscreen states).
     pub fn configure_window(&self, window: &Window) {
         let Some(toplevel) = window.toplevel() else { return };
+        if self.is_window_dialog(window) {
+            let area = self.maximized_area();
+            toplevel.with_pending_state(|state| {
+                state.size = None;
+                state.bounds = Some(area.size);
+                state.states.unset(xdg_toplevel::State::Maximized);
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Resizing);
+            });
+            if toplevel.is_initial_configure_sent() {
+                toplevel.send_pending_configure();
+            }
+            return;
+        }
         let fullscreen = self.is_window_fullscreen(window);
         let area = self.window_area_for(window);
         toplevel.with_pending_state(|state| {
@@ -455,15 +674,35 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.sync_close_button_watchers();
     }
 
-    /// Mapeia no Space do Smithay somente a janela focada do Space ativo
-    /// (desmapeia todas as outras que estiverem mapeadas).
+    /// Map the active Space's base window (maximized/fullscreen) and any open
+    /// floating dialogs centered on top of it, unmapping everything else.
     pub fn map_active_focused(&mut self) {
         let pos = self.pointer.current_location();
         self.update_menu_bar_visibility_at(pos);
         let focused = self.focused_window();
+        let base = self.base_window_in(self.active_workspace);
+        let mut dialogs: Vec<Window> = self
+            .workspaces
+            .get(self.active_workspace)
+            .map(|ws| {
+                ws.windows
+                    .iter()
+                    .filter(|w| w.alive() && self.is_window_dialog(w))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(ref f) = focused {
+            if let Some(idx) = dialogs.iter().position(|d| same_window(d, f)) {
+                let d = dialogs.remove(idx);
+                dialogs.push(d);
+            }
+        }
+
         let mapped: Vec<Window> = self.space.elements().cloned().collect();
         for window in &mapped {
-            let keep = focused.as_ref().is_some_and(|f| same_window(f, window));
+            let keep = base.as_ref().is_some_and(|b| same_window(b, window))
+                || dialogs.iter().any(|d| same_window(d, window));
             if !keep {
                 window.set_activated(false);
                 if let Some(t) = window.toplevel() {
@@ -474,10 +713,17 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 self.space.unmap_elem(window);
             }
         }
-        if let Some(window) = focused {
-            let area = self.window_area_for(&window);
-            self.space.map_element(window.clone(), area.loc, true);
-            self.configure_window(&window);
+        if let Some(ref window) = base {
+            let area = self.window_area_for(window);
+            let active = focused.as_ref().is_some_and(|f| same_window(f, window));
+            self.space.map_element(window.clone(), area.loc, active);
+            self.configure_window(window);
+        }
+        for dialog in &dialogs {
+            let loc = self.dialog_location(dialog);
+            let active = focused.as_ref().is_some_and(|f| same_window(f, dialog));
+            self.space.map_element(dialog.clone(), loc, active);
+            self.configure_window(dialog);
         }
         self.sync_close_button_watchers();
     }
@@ -487,6 +733,68 @@ impl<BackendData: Backend> IvyState<BackendData> {
         while self.workspaces.len() <= idx {
             self.workspaces.push(Workspace::default());
         }
+    }
+
+    /// Open a window as a centered floating dialog on its parent's Space (or active Space).
+    pub fn add_dialog(&mut self, window: Window, parent: Option<WlSurface>) {
+        self.finish_transition_instant();
+        let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
+            return;
+        };
+        self.dialog_windows.insert(surface, parent.clone());
+        let target_ws = parent
+            .as_ref()
+            .and_then(|p| self.window_for_surface(p))
+            .and_then(|pw| self.workspace_index_of(&pw))
+            .unwrap_or(self.active_workspace);
+        self.ensure_workspace(target_ws);
+        self.active_workspace = target_ws;
+        self.show_window_preview = false;
+        let ws = &mut self.workspaces[target_ws];
+        ws.windows.retain(|w| !same_window(w, &window));
+        ws.windows.push(window.clone());
+        ws.focused = Some(window.clone());
+        self.map_active_focused();
+        self.set_keyboard_focus(Some(&window));
+        self.sync_close_button_watchers();
+        debug!(space = target_ws, "dialog added over parent window");
+    }
+
+    /// Promote an already-created window to a floating dialog when `set_parent` arrives late.
+    pub fn promote_window_to_dialog(&mut self, window: &Window, parent_surf: WlSurface) {
+        let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
+            return;
+        };
+        self.dialog_windows
+            .insert(surface.clone(), Some(parent_surf.clone()));
+        self.fullscreen_windows.retain(|s| s != &surface);
+
+        let cur_ws = self.workspace_index_of(window);
+        let parent_ws = self
+            .window_for_surface(&parent_surf)
+            .and_then(|pw| self.workspace_index_of(&pw));
+        if let (Some(c), Some(p)) = (cur_ws, parent_ws) {
+            if c != p {
+                self.finish_transition_instant();
+                self.workspaces[c].windows.retain(|w| !same_window(w, window));
+                if self.workspaces[c]
+                    .focused
+                    .as_ref()
+                    .is_some_and(|f| same_window(f, window))
+                {
+                    self.workspaces[c].focused = self.workspaces[c].windows.last().cloned();
+                }
+                self.workspaces[p].windows.retain(|w| !same_window(w, window));
+                self.workspaces[p].windows.push(window.clone());
+                self.workspaces[p].focused = Some(window.clone());
+                self.active_workspace = p;
+                self.cleanup_empty_spaces();
+            }
+        }
+        self.map_active_focused();
+        self.set_keyboard_focus(Some(window));
+        self.sync_close_button_watchers();
+        debug!("promoted window to floating dialog after parent_changed");
     }
 
     /// Registra uma janela nova: no Space vazio atual ou num Space dedicado.
@@ -584,10 +892,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
         if idx == self.active_workspace {
             return;
         }
-        let from = self.focused_window();
+        let from = self
+            .base_window_in(self.active_workspace)
+            .or_else(|| self.focused_window());
         let prev_active = self.active_workspace;
         self.active_workspace = idx;
-        let to = self.focused_window();
+        let to = self.base_window_in(idx).or_else(|| self.focused_window());
         self.show_window_preview = false;
         self.start_transition(from, to, dir, 0.0, 1.0);
         self.set_keyboard_focus(self.focused_window().as_ref());
@@ -725,17 +1035,31 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.finish_transition_instant();
         self.overview_scroll_x = 0.0;
         if on {
-            let windows: Vec<Window> = self
-                .workspaces
-                .iter()
-                .flat_map(|ws| ws.windows.iter().cloned())
-                .collect();
+            let mut windows: Vec<Window> = Vec::new();
+            for ws in &self.workspaces {
+                let mut ws_base: Vec<Window> = ws
+                    .windows
+                    .iter()
+                    .filter(|w| w.alive() && !self.is_window_dialog(w))
+                    .cloned()
+                    .collect();
+                if ws_base.is_empty() {
+                    ws_base = ws.windows.iter().filter(|w| w.alive()).cloned().collect();
+                }
+                windows.extend(ws_base);
+            }
             if windows.is_empty() {
                 self.show_window_preview = false;
                 self.sync_close_button_watchers();
                 return;
             }
             self.show_window_preview = true;
+            let mapped: Vec<Window> = self.space.elements().cloned().collect();
+            for w in &mapped {
+                if !windows.iter().any(|x| same_window(x, w)) {
+                    self.space.unmap_elem(w);
+                }
+            }
             for window in &windows {
                 let area = self.window_area_for(window);
                 self.configure_window(window);
@@ -960,6 +1284,15 @@ impl<BackendData: Backend> IvyState<BackendData> {
         from_progress: f64,
         to_progress: f64,
     ) {
+        let mapped: Vec<Window> = self.space.elements().cloned().collect();
+        for w in &mapped {
+            let keep = from.as_ref().is_some_and(|f| same_window(f, w))
+                || to.as_ref().is_some_and(|t| same_window(t, w));
+            if !keep {
+                w.set_activated(false);
+                self.space.unmap_elem(w);
+            }
+        }
         let base = self.config.spaces.animation_ms.max(1) as f64;
         let span = (to_progress - from_progress).abs();
         let duration_ms = (base * span).max(1.0) as u64;
@@ -1023,23 +1356,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 window.set_activated(false);
                 self.space.unmap_elem(window);
             }
-            if let Some(window) = &tr.to {
-                let area = self.window_area_for(window);
-                self.space.map_element(window.clone(), area.loc, true);
-                self.configure_window(window);
-            }
-        } else {
-            // Animação revertida (gesto cancelado): volta para a origem.
-            if let Some(window) = &tr.to {
-                window.set_activated(false);
-                self.space.unmap_elem(window);
-            }
-            if let Some(window) = &tr.from {
-                let area = self.window_area_for(window);
-                self.space.map_element(window.clone(), area.loc, true);
-                self.configure_window(window);
-            }
+        } else if let Some(window) = &tr.to {
+            // Reverted animation (cancelled gesture): unmap destination.
+            window.set_activated(false);
+            self.space.unmap_elem(window);
         }
+        self.map_active_focused();
         self.cleanup_empty_spaces();
     }
 
@@ -1054,6 +1376,13 @@ impl<BackendData: Backend> IvyState<BackendData> {
     pub fn cleanup_workspaces(&mut self) {
         self.fullscreen_windows.retain(|s| s.alive());
         self.client_decorations.retain(|s, _| s.alive());
+        self.pending_toplevels.retain(|w| w.alive());
+        self.dialog_windows.retain(|s, _| s.alive());
+        for parent in self.dialog_windows.values_mut() {
+            if parent.as_ref().is_some_and(|p| !p.alive()) {
+                *parent = None;
+            }
+        }
         if self.workspaces.is_empty() {
             self.workspaces.push(Workspace::default());
         }
@@ -1148,7 +1477,7 @@ fn ensure_initial_configure(
     space: &Space<Window>,
     popups: &mut PopupManager,
     window: Option<&Window>,
-    window_cfg: Option<(Size<i32, Logical>, bool)>,
+    window_cfg: Option<(Size<i32, Logical>, bool, bool)>,
 ) -> bool {
     with_surface_tree_upward(
         surface,
@@ -1174,24 +1503,31 @@ fn ensure_initial_configure(
                     .initial_configure_sent
             });
             if !initial_configure_sent {
-                let (size, is_fullscreen) = window_cfg.unwrap_or_else(|| {
+                let (size, is_fullscreen, is_dialog) = window_cfg.unwrap_or_else(|| {
                     let s = space
                         .outputs()
                         .next()
                         .and_then(|o| space.output_geometry(o))
                         .map(|g| g.size)
                         .unwrap_or_else(|| Size::from((1280, 800)));
-                    (s, false)
+                    (s, false, false)
                 });
                 toplevel.with_pending_state(|state| {
-                    state.size = Some(size);
-                    state.bounds = Some(size);
-                    if is_fullscreen {
-                        state.states.set(xdg_toplevel::State::Fullscreen);
+                    if is_dialog {
+                        state.size = None;
+                        state.bounds = Some(size);
                         state.states.unset(xdg_toplevel::State::Maximized);
-                    } else {
-                        state.states.set(xdg_toplevel::State::Maximized);
                         state.states.unset(xdg_toplevel::State::Fullscreen);
+                    } else {
+                        state.size = Some(size);
+                        state.bounds = Some(size);
+                        if is_fullscreen {
+                            state.states.set(xdg_toplevel::State::Fullscreen);
+                            state.states.unset(xdg_toplevel::State::Maximized);
+                        } else {
+                            state.states.set(xdg_toplevel::State::Maximized);
+                            state.states.unset(xdg_toplevel::State::Fullscreen);
+                        }
                     }
                     state.states.unset(xdg_toplevel::State::Resizing);
                 });
@@ -1260,5 +1596,114 @@ pub fn fixup_positions(space: &mut Space<Window>) {
         space.map_output(&output, offset);
         layer_map_for_output(&output).arrange();
         offset.x += size.w;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dialog_center_location, should_open_as_dialog, DialogHints};
+    use smithay::utils::{Logical, Point, Rectangle, Size};
+
+    #[test]
+    fn dialog_classification_rules() {
+        let output = Size::<i32, Logical>::from((1280, 772));
+        let none = Size::<i32, Logical>::from((0, 0));
+
+        // Explicit parent always opens as dialog.
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: true,
+            app_id: "code",
+            title: "Open File",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+
+        // Fixed small size or bounded max_size opens as dialog.
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "google-chrome",
+            title: "",
+            min_size: Size::from((375, 600)),
+            max_size: Size::from((375, 600)),
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "custom-app",
+            title: "Preferences",
+            min_size: none,
+            max_size: Size::from((800, 600)),
+            output_size: output,
+            extra_patterns: &[],
+        }));
+
+        // Built-in dialog patterns.
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "polkit-gnome-authentication-agent-1",
+            title: "Authenticate",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "google-chrome",
+            title: "Extension: Bitwarden",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+
+        // User-defined dialog_rules.
+        let rules = vec!["my-popup".to_string()];
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "org.example.My-Popup",
+            title: "Main",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &rules,
+        }));
+
+        // Normal full-size apps stay in dedicated Spaces.
+        assert!(!should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code",
+            title: "ivy - Visual Studio Code",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(!should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "google-chrome",
+            title: "GitHub - Google Chrome",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+    }
+
+    #[test]
+    fn dialog_center_location_centers_and_clamps() {
+        let area = Rectangle::<i32, Logical>::new(Point::from((0, 28)), Size::from((1280, 772)));
+        assert_eq!(
+            dialog_center_location(area, Size::from((380, 600))),
+            Point::from((450, 114))
+        );
+        // Oversized dialogs clamp cleanly to area origin instead of negative coords.
+        assert_eq!(
+            dialog_center_location(area, Size::from((1600, 1000))),
+            Point::from((0, 28))
+        );
     }
 }

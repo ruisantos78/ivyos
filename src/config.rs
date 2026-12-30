@@ -165,6 +165,9 @@ pub struct BehaviorConfig {
     /// true (padrão): traduz atalhos estilo macOS com Cmd (Super) para Ctrl
     /// (ex.: Cmd+C/V/X/Z/A/F/S/T/W/R/L/N/P -> Ctrl+..., e Ctrl+Shift+C/V/N em terminais).
     pub macos_shortcuts: bool,
+    /// Optional case-insensitive app_id/title substrings forced to open as
+    /// centered floating dialogs over the active/parent app.
+    pub dialog_rules: Vec<String>,
 }
 
 impl Default for BehaviorConfig {
@@ -173,6 +176,7 @@ impl Default for BehaviorConfig {
             close_on_cmd_w: false,
             autohide_menu_bar: false,
             macos_shortcuts: true,
+            dialog_rules: Vec::new(),
         }
     }
 }

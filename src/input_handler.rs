@@ -487,7 +487,6 @@ impl<BackendData: Backend> IvyState<BackendData> {
         }
 
         if let Some((window, _)) = self.space.element_under(location).map(|(w, p)| (w.clone(), p)) {
-            // Clicou numa janela mapeada: foca (ela já é a focada em fullscreen).
             if let Some(idx) = self.workspace_index_of(&window) {
                 let ws = &mut self.workspaces[idx];
                 if let Some(pos) = ws.windows.iter().position(|w| w.toplevel().map(|t| t.wl_surface()) == window.toplevel().map(|t| t.wl_surface())) {
@@ -495,6 +494,9 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     ws.windows.push(w);
                 }
                 ws.focused = Some(window.clone());
+            }
+            if !self.show_window_preview && self.transition.is_none() {
+                self.map_active_focused();
             }
             keyboard.set_focus(
                 self,
@@ -837,8 +839,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     debug!(fingers = gesture.fingers, target, dir, "gesture swipe target selected");
                     gesture.dir = dir;
                     gesture.target = Some(target);
-                    let from = self.focused_window();
-                    let to = self.focused_window_in(target);
+                    let from = self
+                        .base_window_in(self.active_workspace)
+                        .or_else(|| self.focused_window());
+                    let to = self
+                        .base_window_in(target)
+                        .or_else(|| self.focused_window_in(target));
                     self.transition = Some(Transition {
                         from,
                         to,

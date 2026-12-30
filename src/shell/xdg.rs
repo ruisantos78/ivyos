@@ -26,8 +26,25 @@ impl<BackendData: Backend> XdgShellHandler for IvyState<BackendData> {
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let window = Window::new_wayland_window(surface);
-        debug!("new toplevel -> Space {}", self.active_workspace);
-        self.add_window(window);
+        debug!("new toplevel pending initial commit");
+        self.pending_toplevels.push(window);
+    }
+
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        let is_pending = self
+            .pending_toplevels
+            .iter()
+            .any(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface.wl_surface()));
+        if is_pending {
+            return;
+        }
+        if let Some(parent_surf) = surface.parent() {
+            if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+                if !self.is_window_dialog(&window) {
+                    self.promote_window_to_dialog(&window, parent_surf);
+                }
+            }
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -94,6 +111,10 @@ impl<BackendData: Backend> XdgShellHandler for IvyState<BackendData> {
         _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
         if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+            if self.is_window_dialog(&window) {
+                self.configure_window(&window);
+                return;
+            }
             self.move_window_to_dedicated_space(&window);
             self.set_window_fullscreen(&window, true);
         }
@@ -107,6 +128,10 @@ impl<BackendData: Backend> XdgShellHandler for IvyState<BackendData> {
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+            if self.is_window_dialog(&window) {
+                self.configure_window(&window);
+                return;
+            }
             self.move_window_to_dedicated_space(&window);
             self.set_window_fullscreen(&window, false);
         }

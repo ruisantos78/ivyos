@@ -348,6 +348,10 @@ pub struct IvyState<BackendData: Backend + 'static> {
     /// Janelas que pediram fullscreen explícito (ex.: F11 ou vídeo no Chrome).
     /// Por padrão, apps abrem maximizados (mantendo barra de janela/abas/botões).
     pub fullscreen_windows: Vec<WlSurface>,
+    /// Newly created toplevels awaiting their first commit before dialog vs Space placement.
+    pub pending_toplevels: Vec<Window>,
+    /// Floating modal/popup dialog surfaces mapped to their optional parent surface.
+    pub dialog_windows: HashMap<WlSurface, Option<WlSurface>>,
 
     /// Modo de decoração negociado via `xdg-decoration` por janela.
     pub client_decorations: HashMap<WlSurface, ClientDecoration>,
@@ -927,6 +931,8 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             menu_bar_visible: true,
             hidden_menu_layers: Vec::new(),
             fullscreen_windows: Vec::new(),
+            pending_toplevels: Vec::new(),
+            dialog_windows: HashMap::new(),
             client_decorations: HashMap::new(),
             close_button_watchers: Vec::new(),
             last_close_button_visible: None,
