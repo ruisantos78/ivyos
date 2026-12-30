@@ -17,7 +17,7 @@ use smithay::{
         Window,
     },
     output::Output,
-    utils::{Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 use crate::drawing::{PointerRenderElement, CLEAR_COLOR};
@@ -59,7 +59,34 @@ impl<R: Renderer + ImportAll + ImportMem, E: RenderElement<R> + std::fmt::Debug>
     }
 }
 
-/// Miniaturas das janelas (Mission Control) — grade centralizada.
+pub const OVERVIEW_MAX_COLS: usize = 3;
+pub const OVERVIEW_PADDING: i32 = 16;
+
+/// Compute 3-column grid cell rectangles inside `area` for `count` windows.
+pub fn overview_grid_cells(
+    area: Rectangle<i32, Logical>,
+    count: usize,
+) -> Vec<Rectangle<i32, Logical>> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let cols = count.min(OVERVIEW_MAX_COLS);
+    let rows = count.div_ceil(cols);
+    let cell_w = ((area.size.w - OVERVIEW_PADDING * (cols as i32 + 1)) / cols as i32).max(1);
+    let cell_h = ((area.size.h - OVERVIEW_PADDING * (rows as i32 + 1)) / rows as i32).max(1);
+
+    (0..count)
+        .map(|i| {
+            let col = i % cols;
+            let row = i / cols;
+            let x = area.loc.x + OVERVIEW_PADDING + (col as i32) * (cell_w + OVERVIEW_PADDING);
+            let y = area.loc.y + OVERVIEW_PADDING + (row as i32) * (cell_h + OVERVIEW_PADDING);
+            Rectangle::new(Point::from((x, y)), Size::from((cell_w, cell_h)))
+        })
+        .collect()
+}
+
+/// Window thumbnails (Mission Control) arranged in a 3-column grid.
 pub fn space_preview_elements<'a, R, C>(
     renderer: &'a mut R,
     space: &'a Space<Window>,
@@ -76,8 +103,6 @@ where
         align: ConstrainAlign::CENTER,
     };
 
-    let preview_padding = 10;
-
     let elements_on_space = space.elements_for_output(output).count();
     let output_scale = output.current_scale().fractional_scale();
     let output_transform = output.current_transform();
@@ -91,30 +116,17 @@ where
         })
         .unwrap_or_default();
 
-    let max_elements_per_row = 4;
-    let elements_per_row = usize::min(elements_on_space, max_elements_per_row);
-    let rows = f64::ceil(elements_on_space as f64 / elements_per_row as f64);
-
-    let preview_size = Size::from((
-        f64::round(output_size.w / elements_per_row as f64) as i32 - preview_padding * 2,
-        f64::round(output_size.h / rows) as i32 - preview_padding * 2,
-    ));
+    let area = Rectangle::new(Point::from((0, 0)), output_size.to_i32_round());
+    let cells = overview_grid_cells(area, elements_on_space);
 
     space
         .elements_for_output(output)
-        .enumerate()
-        .flat_map(move |(element_index, window)| {
-            let column = element_index % elements_per_row;
-            let row = element_index / elements_per_row;
-            let preview_location = Point::from((
-                preview_padding + (preview_padding + preview_size.w) * column as i32,
-                preview_padding + (preview_padding + preview_size.h) * row as i32,
-            ));
-            let constrain = Rectangle::new(preview_location, preview_size);
+        .zip(cells)
+        .flat_map(move |(window, constrain)| {
             constrain_space_element(
                 renderer,
                 window,
-                preview_location,
+                constrain.loc,
                 1.0,
                 output_scale,
                 constrain,
@@ -175,4 +187,41 @@ where
     let (elements, clear_color) =
         output_elements(output, space, custom_elements, renderer, show_window_preview);
     damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{overview_grid_cells, OVERVIEW_MAX_COLS};
+    use smithay::utils::{Logical, Point, Rectangle, Size};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn overview_grid_layout_is_at_most_three_columns() {
+        let area = Rectangle::<i32, Logical>::new(Point::from((0, 0)), Size::from((1280, 800)));
+        assert!(overview_grid_cells(area, 0).is_empty());
+
+        for count in 1..=7 {
+            let cells = overview_grid_cells(area, count);
+            assert_eq!(cells.len(), count);
+
+            let distinct_x: BTreeSet<i32> = cells.iter().map(|c| c.loc.x).collect();
+            let distinct_y: BTreeSet<i32> = cells.iter().map(|c| c.loc.y).collect();
+            let expected_cols = count.min(OVERVIEW_MAX_COLS);
+            let expected_rows = count.div_ceil(expected_cols);
+            assert_eq!(distinct_x.len(), expected_cols);
+            assert_eq!(distinct_y.len(), expected_rows);
+
+            for (i, cell) in cells.iter().enumerate() {
+                assert!(cell.size.w > 0 && cell.size.h > 0);
+                assert!(cell.loc.x >= area.loc.x);
+                assert!(cell.loc.y >= area.loc.y);
+                assert!(cell.loc.x + cell.size.w <= area.loc.x + area.size.w);
+                assert!(cell.loc.y + cell.size.h <= area.loc.y + area.size.h);
+
+                for other in &cells[i + 1..] {
+                    assert!(!cell.overlaps(*other), "cells overlap for count={count}");
+                }
+            }
+        }
+    }
 }

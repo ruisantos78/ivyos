@@ -182,12 +182,9 @@ fn process_keyboard_shortcut(
         return Some(KeyAction::Quit);
     }
 
-    // Mission Control / fechar overview.
+    // Mission Control overview.
     if keysym == Keysym::F3 || (ctrl && keysym == Keysym::Up) || (logo && keysym == Keysym::Up) {
         return Some(KeyAction::ToggleOverview);
-    }
-    if logo && keysym == Keysym::Down {
-        return Some(KeyAction::CloseOverview);
     }
 
     // Spaces: Cmd+←/→ (pedido) e Ctrl+←/→ (padrão macOS). Shift move o app.
@@ -341,11 +338,16 @@ impl<BackendData: Backend> IvyState<BackendData> {
             .unwrap_or(false);
 
         let close_on_cmd_w = self.config.behavior.close_on_cmd_w;
+        let show_window_preview = self.show_window_preview;
         let action = keyboard
             .input(self, keycode, state, serial, time, |_, modifiers, handle| {
                 let keysym = handle.modified_sym();
 
                 if let KeyState::Pressed = state {
+                    if show_window_preview && keysym == Keysym::Escape {
+                        suppressed_keys.push(keycode);
+                        return FilterResult::Intercept(KeyAction::CloseOverview);
+                    }
                     if !inhibited {
                         let action = process_keyboard_shortcut(
                             *modifiers,
@@ -412,7 +414,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         pointer.frame(self);
     }
 
-    /// Janela cuja célula do preview contém o ponto (Mission Control).
+    /// Return the window whose overview grid cell contains `pos`.
     fn window_under_preview(&self, pos: Point<f64, Logical>) -> Option<smithay::desktop::Window> {
         let output = self.space.outputs().next()?;
         let geo = self.space.output_geometry(output)?;
@@ -420,19 +422,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
         if windows.is_empty() {
             return None;
         }
-        let local = pos - geo.loc.to_f64();
-        let padding = 10i32;
-        let per_row = usize::min(windows.len(), 4);
-        let rows = f64::ceil(windows.len() as f64 / per_row as f64) as i32;
-        let cell_w = (geo.size.w / per_row as i32) - padding * 2;
-        let cell_h = (geo.size.h / rows.max(1)) - padding * 2;
-        if cell_w <= 0 || cell_h <= 0 {
-            return None;
-        }
-        let col = (((local.x as i32 - padding).max(0)) / (cell_w + padding)).max(0) as usize;
-        let row = (((local.y as i32 - padding).max(0)) / (cell_h + padding)).max(0) as usize;
-        let idx = (row * per_row + col).min(windows.len() - 1);
-        Some(windows[idx].clone())
+        let cells = crate::render::overview_grid_cells(geo, windows.len());
+        windows
+            .into_iter()
+            .zip(cells)
+            .find(|(_, cell)| cell.to_f64().contains(pos))
+            .map(|(window, _)| window.clone())
     }
 
     fn update_keyboard_focus(&mut self, location: Point<f64, Logical>, serial: Serial) {
@@ -722,13 +717,14 @@ impl<BackendData: Backend> IvyState<BackendData> {
         }
     }
 
-    // ---- Gestos de trackpad (sistema) ----
+    // ---- Trackpad gestures (system) ----
 
     fn on_gesture_swipe_begin<B: InputBackend>(&mut self, evt: B::GestureSwipeBeginEvent) {
         let fingers = evt.fingers();
         let needed = self.config.spaces.gesture_fingers.max(2);
-        if fingers >= needed {
-            tracing::info!("gesture begin: {} fingers (needed {}) - consumed mode", fingers, needed);
+        let consumed = fingers >= needed;
+        debug!(fingers, needed, consumed, "gesture swipe begin");
+        if consumed {
             self.gesture = Some(GestureState {
                 fingers,
                 dx: 0.0,
@@ -766,17 +762,26 @@ impl<BackendData: Backend> IvyState<BackendData> {
             gesture.dx += delta.x;
             gesture.dy += delta.y;
 
-            tracing::debug!("gesture update: dx={}, dy={}, target={:?}, consumed={}", gesture.dx, gesture.dy, gesture.target, gesture.consumed);
-
-            // Vertical dominante com 4 dedos não cria transição horizontal.
+            // Dominant vertical swipe (e.g. 3/4-finger Mission Control / Launchpad)
+            // does not start a horizontal Space transition.
             let horizontal = gesture.dx.abs() >= gesture.dy.abs();
+            debug!(
+                fingers = gesture.fingers,
+                delta_x = delta.x,
+                delta_y = delta.y,
+                dx = gesture.dx,
+                dy = gesture.dy,
+                horizontal,
+                target = ?gesture.target,
+                "gesture swipe update"
+            );
             if gesture.target.is_none() && horizontal && gesture.dx.abs() > 10.0 {
                 let dir = if gesture.dx < 0.0 { 1 } else { -1 };
                 let target = self.active_workspace as i32 + dir;
                 if target >= 0 {
                     let target = target as usize;
                     self.ensure_workspace(target);
-                    tracing::info!("gesture: setting target workspace {}", target);
+                    debug!(fingers = gesture.fingers, target, dir, "gesture swipe target selected");
                     gesture.dir = dir;
                     gesture.target = Some(target);
                     let from = self.focused_window();
@@ -823,29 +828,78 @@ impl<BackendData: Backend> IvyState<BackendData> {
         if self.gesture.as_ref().is_some_and(|g| g.consumed) {
             let gesture = self.gesture.take().unwrap();
             let threshold = self.config.spaces.gesture_threshold;
-            let vertical = gesture.dy.abs() > gesture.dx.abs();
+            let cancelled = evt.cancelled();
+            let outcome = classify_swipe_end(
+                gesture.fingers,
+                gesture.dx,
+                gesture.dy,
+                gesture.dir,
+                gesture.target,
+                threshold,
+                cancelled,
+            );
+            debug!(
+                fingers = gesture.fingers,
+                dx = gesture.dx,
+                dy = gesture.dy,
+                dir = gesture.dir,
+                target = ?gesture.target,
+                threshold,
+                cancelled,
+                ?outcome,
+                "gesture swipe end"
+            );
 
-            // Distinction: 3 fingers = open apps overview with grid, 4+ fingers = installed apps list
-            if vertical && gesture.fingers >= 3 && gesture.dy.abs() >= threshold {
-                if gesture.fingers >= 4 || gesture.dy.abs() >= threshold * 1.5 {
-                    // 4+ fingers or high threshold: installed apps list
-                    self.set_installed_apps_overview(true);
-                } else {
-                    // 3 fingers: open apps overview (Mission Control) with grid layout
+            match outcome {
+                SwipeEndOutcome::Cancelled | SwipeEndOutcome::CancelWorkspace => {
+                    if let Some(mut tr) = self.transition.clone() {
+                        let p = self.gesture_progress(gesture.dx);
+                        let base = self.config.spaces.animation_ms.max(1) as f64;
+                        tr.from_progress = p;
+                        tr.to_progress = 0.0;
+                        tr.start = std::time::Instant::now();
+                        tr.duration_ms = (p * base).max(1.0) as u64;
+                        self.transition = Some(tr);
+                        self.update_transition();
+                    }
+                }
+                SwipeEndOutcome::OpenAppsOverview => {
+                    if self.transition.is_some() {
+                        self.transition = None;
+                    }
+                    info!(fingers = gesture.fingers, "gesture opening window overview");
                     self.set_overview(true, true);
                 }
-                return;
-            }
-
-            tracing::info!("gesture end: target={:?}, dx={}, committed={:?}", gesture.target, gesture.dx,
-                gesture.dx.abs() >= threshold && (gesture.dx < 0.0) == (gesture.dir > 0));
-
-            if let (Some(target), tr) = (gesture.target, self.transition.clone()) {
-                let committed =
-                    gesture.dx.abs() >= threshold && (gesture.dx < 0.0) == (gesture.dir > 0);
-                let p = self.gesture_progress(gesture.dx);
-                if committed {
-                    tracing::info!("gesture: committing to workspace {}", target);
+                SwipeEndOutcome::InstalledAppsOverview => {
+                    if self.transition.is_some() {
+                        self.transition = None;
+                    }
+                    info!(
+                        fingers = gesture.fingers,
+                        "gesture opening installed apps overview"
+                    );
+                    self.set_installed_apps_overview(true);
+                }
+                SwipeEndOutcome::CloseOverview => {
+                    if self.transition.is_some() {
+                        self.transition = None;
+                    }
+                    if self.show_window_preview {
+                        self.set_overview(false, false);
+                    } else if self.show_installed_apps_overview
+                        || self.has_layer_namespace("ivy-launchpad")
+                    {
+                        self.set_installed_apps_overview(false);
+                    }
+                }
+                SwipeEndOutcome::CommitWorkspace(target) => {
+                    info!(
+                        target,
+                        fingers = gesture.fingers,
+                        "gesture committing workspace switch"
+                    );
+                    let tr = self.transition.clone();
+                    let p = self.gesture_progress(gesture.dx);
                     self.active_workspace = target;
                     if let Some(mut tr) = tr {
                         let base = self.config.spaces.animation_ms.max(1) as f64;
@@ -856,7 +910,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
                         self.transition = Some(tr);
                     }
                     let focused = self.focused_window();
-                    // foco de teclado vai para o destino já; a animação só desliza.
+                    // Move keyboard focus to destination immediately while the slide finishes.
                     let serial = SCOUNTER.next_serial();
                     let keyboard = self.seat.get_keyboard().unwrap();
                     keyboard.set_focus(
@@ -866,16 +920,8 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     );
                     self.update_transition();
                     self.sync_close_button_watchers();
-                } else if let Some(mut tr) = tr {
-                    // Cancela: desliza de volta.
-                    let base = self.config.spaces.animation_ms.max(1) as f64;
-                    tr.from_progress = p;
-                    tr.to_progress = 0.0;
-                    tr.start = std::time::Instant::now();
-                    tr.duration_ms = (p * base).max(1.0) as u64;
-                    self.transition = Some(tr);
-                    self.update_transition();
                 }
+                SwipeEndOutcome::None => {}
             }
             return;
         }
@@ -1012,6 +1058,51 @@ impl IvyState<crate::udev::UdevData> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwipeEndOutcome {
+    Cancelled,
+    OpenAppsOverview,
+    InstalledAppsOverview,
+    CloseOverview,
+    CommitWorkspace(usize),
+    CancelWorkspace,
+    None,
+}
+
+fn classify_swipe_end(
+    fingers: u32,
+    dx: f64,
+    dy: f64,
+    dir: i32,
+    target: Option<usize>,
+    threshold: f64,
+    cancelled: bool,
+) -> SwipeEndOutcome {
+    if cancelled {
+        return SwipeEndOutcome::Cancelled;
+    }
+    let vertical = dy.abs() > dx.abs();
+    if vertical && fingers >= 3 && dy.abs() >= threshold {
+        if dy < 0.0 {
+            if fingers >= 4 {
+                return SwipeEndOutcome::InstalledAppsOverview;
+            }
+            return SwipeEndOutcome::OpenAppsOverview;
+        }
+        return SwipeEndOutcome::CloseOverview;
+    }
+    if let Some(target) = target {
+        let committed = dx.abs() >= threshold && (dx < 0.0) == (dir > 0);
+        if committed {
+            SwipeEndOutcome::CommitWorkspace(target)
+        } else {
+            SwipeEndOutcome::CancelWorkspace
+        }
+    } else {
+        SwipeEndOutcome::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,6 +1225,70 @@ mod tests {
         assert_eq!(
             process_keyboard_shortcut(cmd, Keysym::Right, Keycode::new(106 + 8), false, true),
             Some(KeyAction::SwitchSpace(1))
+        );
+    }
+
+    #[test]
+    fn cmd_down_opens_installed_apps_overview() {
+        let cmd = mods(true, false, false, false);
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::Down, Keycode::new(108 + 8), false, true),
+            Some(KeyAction::ShowInstalledAppsOverview)
+        );
+    }
+
+    #[test]
+    fn gesture_3_vs_4_finger_distinction() {
+        let threshold = 50.0;
+
+        // 3-finger vertical swipe up always opens window overview regardless of distance.
+        assert_eq!(
+            classify_swipe_end(3, 0.0, -60.0, 0, None, threshold, false),
+            SwipeEndOutcome::OpenAppsOverview
+        );
+        assert_eq!(
+            classify_swipe_end(3, 0.0, -250.0, 0, None, threshold, false),
+            SwipeEndOutcome::OpenAppsOverview
+        );
+
+        // 4+ finger vertical swipe up opens installed apps overview.
+        assert_eq!(
+            classify_swipe_end(4, 0.0, -60.0, 0, None, threshold, false),
+            SwipeEndOutcome::InstalledAppsOverview
+        );
+
+        // Vertical swipe down closes overview for both 3 and 4 fingers.
+        assert_eq!(
+            classify_swipe_end(3, 0.0, 60.0, 0, None, threshold, false),
+            SwipeEndOutcome::CloseOverview
+        );
+        assert_eq!(
+            classify_swipe_end(4, 0.0, 60.0, 0, None, threshold, false),
+            SwipeEndOutcome::CloseOverview
+        );
+
+        // Horizontal workspace swipe commit / cancel / no target.
+        assert_eq!(
+            classify_swipe_end(3, -80.0, 5.0, 1, Some(1), threshold, false),
+            SwipeEndOutcome::CommitWorkspace(1)
+        );
+        assert_eq!(
+            classify_swipe_end(3, -20.0, 5.0, 1, Some(1), threshold, false),
+            SwipeEndOutcome::CancelWorkspace
+        );
+        assert_eq!(
+            classify_swipe_end(3, 20.0, 5.0, 0, None, threshold, false),
+            SwipeEndOutcome::None
+        );
+
+        // Cancelled gesture always cancels.
+        assert_eq!(
+            classify_swipe_end(3, 0.0, -120.0, 0, None, threshold, true),
+            SwipeEndOutcome::Cancelled
+        );
+        assert_eq!(
+            classify_swipe_end(3, -120.0, 0.0, 1, Some(1), threshold, true),
+            SwipeEndOutcome::Cancelled
         );
     }
 }

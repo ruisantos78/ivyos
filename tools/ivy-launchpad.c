@@ -236,7 +236,8 @@ static void on_child_activated(GtkFlowBox *box, GtkFlowBoxChild *child, gpointer
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer user_data) {
     (void)widget;
     (void)user_data;
-    if (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_LaunchB) {
+    if (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_LaunchB ||
+        ((event->state & GDK_SUPER_MASK) && event->keyval == GDK_KEY_Down)) {
         gtk_main_quit();
         return TRUE;
     }

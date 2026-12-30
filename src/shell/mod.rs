@@ -37,7 +37,8 @@ use smithay::{
         },
         shell::{
             wlr_layer::{
-                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
+                KeyboardInteractivity, Layer, LayerSurface as WlrLayerSurface,
+                LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler,
                 WlrLayerShellState,
             },
             xdg::{PopupSurface, XdgToplevelSurfaceData},
@@ -246,6 +247,7 @@ impl<BackendData: Backend> WlrLayerShellHandler for IvyState<BackendData> {
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        let mut closed_launchpad = false;
         if let Some((mut map, layer)) = self.space.outputs().find_map(|o| {
             let map = layer_map_for_output(o);
             let layer = map
@@ -254,13 +256,27 @@ impl<BackendData: Backend> WlrLayerShellHandler for IvyState<BackendData> {
                 .cloned();
             layer.map(|layer| (map, layer))
         }) {
+            if layer.namespace() == "ivy-launchpad" {
+                closed_launchpad = true;
+            }
             map.unmap_layer(&layer);
             map.arrange();
         }
-        // Se estava escondida pelo autohide, esquece a referência.
-        self.hidden_menu_layers
-            .retain(|(_, l)| l.layer_surface() != &surface);
-        // Devolve o foco de teclado para a janela focada do Space ativo.
+        // Drop reference if it was hidden by autohide.
+        self.hidden_menu_layers.retain(|(_, l)| {
+            if l.layer_surface() == &surface {
+                if l.namespace() == "ivy-launchpad" {
+                    closed_launchpad = true;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if closed_launchpad {
+            self.show_installed_apps_overview = false;
+        }
+        // Return keyboard focus to the active Space's focused window.
         self.refocus_active_window();
     }
 }
@@ -651,28 +667,40 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.sync_close_button_watchers();
     }
 
-    /// Mission Control: mapeia todos os apps de todos os Spaces (para o preview
-    /// renderizá-los) ou volta ao normal (só o focado).
-    /// Se `grid` for true, organiza as janelas em uma grade flexível.
-    pub fn set_overview(&mut self, on: bool, grid: bool) {
+    /// Return true if any mapped layer surface has the given namespace.
+    pub fn has_layer_namespace(&self, namespace: &str) -> bool {
+        self.space.outputs().any(|o| {
+            let map = layer_map_for_output(o);
+            let found = map.layers().any(|l| l.namespace() == namespace);
+            found
+        })
+    }
+
+    /// Mission Control: map all apps across all Spaces for thumbnail preview
+    /// (rendered in a 3-column grid by `render::space_preview_elements`), or
+    /// return to normal view (only the focused app).
+    /// Window sizes are preserved; `space_preview_elements` scales thumbnails.
+    pub fn set_overview(&mut self, on: bool, _grid: bool) {
         self.finish_transition_instant();
-        self.show_window_preview = on;
         if on {
             let windows: Vec<Window> = self
                 .workspaces
                 .iter()
                 .flat_map(|ws| ws.windows.iter().cloned())
                 .collect();
-            if grid && !windows.is_empty() {
-                self.set_overview_grid(&windows);
-            } else {
-                for window in &windows {
-                    let area = self.window_area_for(window);
-                    self.configure_window(window);
-                    self.space.map_element(window.clone(), area.loc, false);
-                }
+            if windows.is_empty() {
+                self.show_window_preview = false;
+                self.sync_close_button_watchers();
+                return;
+            }
+            self.show_window_preview = true;
+            for window in &windows {
+                let area = self.window_area_for(window);
+                self.configure_window(window);
+                self.space.map_element(window.clone(), area.loc, false);
             }
         } else {
+            self.show_window_preview = false;
             self.map_active_focused();
             let focused = self.focused_window();
             self.set_keyboard_focus(focused.as_ref());
@@ -680,55 +708,31 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.sync_close_button_watchers();
     }
 
-    /// Organiza as janelas em uma grade flexível (até 3 colunas).
-    /// Similar ao layout de iPadOS/Stage Manager na visão geral.
-    fn set_overview_grid(&mut self, windows: &[Window]) {
-        let output_area = self.output_area();
-        let max_cols = 3usize;
-        let cols = std::cmp::min(windows.len(), max_cols);
-        let rows = (windows.len() + cols - 1) / cols; // ceil division
-
-        // Calcula largura/altura das células usando f64 para arredondamento
-        let cell_w = output_area.size.w as f64 / cols as f64;
-        let cell_h = (output_area.size.h.saturating_sub(28)) as f64 / rows.max(1) as f64;
-
-        for (i, window) in windows.iter().enumerate() {
-            let col = i % cols;
-            let row = i / cols;
-            // Positions are i32, so cast the cell dimensions
-            let cell_w_i32 = cell_w as i32;
-            let cell_h_i32 = cell_h as i32;
-            let x = output_area.loc.x + (col as i32) * cell_w_i32;
-            let y = output_area.loc.y + 28 + (row as i32) * cell_h_i32; // +28 para a barra
-            let w = cell_w_i32.max(1);
-            let h = cell_h_i32.max(1);
-
-            self.configure_window(window);
-            self.space.map_element(window.clone(), Point::new(x, y), false);
-            // Ajustar tamanho da janela para o cell
-            if let Some(toplevel) = window.toplevel() {
-                toplevel.with_pending_state(|state| {
-                    state.size = Some(Size::new(w, h));
-                    state.bounds = Some(Size::new(w, h));
-                });
-                if toplevel.is_initial_configure_sent() {
-                    toplevel.send_pending_configure();
-                }
-            }
-        }
-    }
-
-    /// Mostra visão geral de todos os apps instalados (lista, não apenas windows abertos).
-    /// Diferente do set_overview que mostra windows abertos, este pode mostrar
-    /// o launcher de aplicativos ou uma lista de apps instalados.
+    /// Open or close the installed apps overview (Launchpad overlay).
     pub fn set_installed_apps_overview(&mut self, on: bool) {
         self.finish_transition_instant();
-        self.show_installed_apps_overview = on;
+        let launchpad_open = self.has_layer_namespace("ivy-launchpad");
         if on {
-            // Aqui seria exibida a lista de apps instalados
-            // Por enquanto, apenas marcamos o estado e podemos abrir o menu de apps
-            tracing::info!("installed apps overview activated");
+            if self.show_window_preview {
+                self.set_overview(false, false);
+            }
+            self.show_installed_apps_overview = true;
+            if !launchpad_open {
+                let cmd = if self.config.apps.app_center.trim().is_empty() {
+                    self.config.apps.launcher.clone()
+                } else {
+                    self.config.apps.app_center.clone()
+                };
+                tracing::info!(cmd = %cmd, "opening installed apps overview");
+                crate::config::spawn_shell(&cmd);
+            }
         } else {
+            self.show_installed_apps_overview = false;
+            if launchpad_open && !self.config.apps.app_center.trim().is_empty() {
+                let cmd = self.config.apps.app_center.clone();
+                tracing::info!(cmd = %cmd, "closing installed apps overview");
+                crate::config::spawn_shell(&cmd);
+            }
             self.map_active_focused();
             let focused = self.focused_window();
             self.set_keyboard_focus(focused.as_ref());
@@ -738,12 +742,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
 
     pub fn toggle_overview(&mut self) {
         let on = !self.show_window_preview;
-        self.set_overview(on, false); // sem grid por padrão
+        self.set_overview(on, true);
     }
 
     pub fn show_installed_apps_overview(&mut self) {
-        let on = !self.show_installed_apps_overview;
-        self.set_installed_apps_overview(on);
+        let is_open = self.has_layer_namespace("ivy-launchpad");
+        self.set_installed_apps_overview(!is_open);
     }
 
     pub fn restore_hidden_menu_layers(&mut self) {
@@ -800,13 +804,25 @@ impl<BackendData: Backend> IvyState<BackendData> {
             {
                 let map = layer_map_for_output(output);
                 for layer in map.layers_on(Layer::Top) {
+                    let exclusive = with_states(layer.wl_surface(), |states| {
+                        states
+                            .cached_state
+                            .get::<LayerSurfaceCachedState>()
+                            .current()
+                            .keyboard_interactivity
+                            == KeyboardInteractivity::Exclusive
+                    });
+                    if exclusive {
+                        // Never auto-hide or measure exclusive overlays (e.g. Vicinae/fuzzel) as the menu bar.
+                        continue;
+                    }
                     layers.push(layer.clone());
                     if let Some(g) = map.layer_geometry(layer) {
                         bottom = bottom.max(geo.loc.y + g.loc.y + g.size.h);
                     }
                 }
             }
-            for (o, l) in self
+            for (_, l) in self
                 .hidden_menu_layers
                 .iter()
                 .filter(|(o, _)| o == output)

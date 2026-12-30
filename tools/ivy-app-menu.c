@@ -375,14 +375,33 @@ static void hide_submenu(AppMenu *am) {
     gtk_widget_hide(am->sub_menu);
 }
 
+static gboolean category_has_commands(const AppMenu *am, int cat) {
+    if (cat < 0 || cat >= CAT_COUNT) {
+        return FALSE;
+    }
+    size_t count = 0;
+    const MenuItemDef *items = category_items(am, cat, &count);
+    for (size_t i = 0; i < count; i++) {
+        if (items[i].cmd != NULL) {
+            return TRUE;
+        }
+    }
+    if (cat == CAT_VIEW && am->has_app) {
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void show_child_cb(GtkWidget *widget, gpointer user_data) {
+    (void)user_data;
+    gtk_widget_show_all(widget);
+}
+
 static void show_submenu_for(AppMenu *am, int cat) {
     if (cat < 0 || cat >= CAT_COUNT || !am->cat_btns[cat]) {
-        g_print("show_submenu_for: invalid cat %d or no cat_btns\n", cat);
         hide_submenu(am);
         return;
     }
-
-    g_print("show_submenu_for: cat=%d, has_app=%d, active_cat before=%d\n", cat, am->has_app, am->active_cat);
 
     clear_active_cat_highlight(am);
     gtk_style_context_add_class(
@@ -393,7 +412,7 @@ static void show_submenu_for(AppMenu *am, int cat) {
 
     size_t count = 0;
     const MenuItemDef *items = category_items(am, cat, &count);
-    bool has_items = false;
+    gboolean has_items = FALSE;
     for (size_t i = 0; i < count; i++) {
         if (!items[i].cmd) {
             gtk_box_pack_start(GTK_BOX(am->sub_menu), make_separator(), FALSE, FALSE, 0);
@@ -402,30 +421,24 @@ static void show_submenu_for(AppMenu *am, int cat) {
             g_object_set_data(G_OBJECT(btn), "ivy-cmd", (gpointer)items[i].cmd);
             g_signal_connect(btn, "clicked", G_CALLBACK(on_action_clicked), am);
             gtk_box_pack_start(GTK_BOX(am->sub_menu), btn, FALSE, FALSE, 0);
-            has_items = true;
+            has_items = TRUE;
         }
     }
 
-    g_print("show_submenu_for: cat=%d, has_items=%d\n", cat, has_items);
-
-    if (cat == CAT_VIEW) {
+    if (cat == CAT_VIEW && am->has_app) {
         gtk_box_pack_start(GTK_BOX(am->sub_menu), make_separator(), FALSE, FALSE, 0);
         const char *fs_label = am->is_fullscreen ? "Sair da tela cheia" : "Tela cheia";
         GtkWidget *fs_btn = make_menu_item(fs_label, "", FALSE);
         g_object_set_data(G_OBJECT(fs_btn), "ivy-cmd", (gpointer)"view toggle-fullscreen");
         g_signal_connect(fs_btn, "clicked", G_CALLBACK(on_action_clicked), am);
         gtk_box_pack_start(GTK_BOX(am->sub_menu), fs_btn, FALSE, FALSE, 0);
+        has_items = TRUE;
     }
 
-    // Hide submenu if no items with commands, except for the Edit category
-    // which should always be available for copy/paste in all apps
-    if (!has_items && cat != CAT_EDIT) {
-        g_print("show_submenu_for: hiding submenu for cat=%d (no items)\n", cat);
+    if (!has_items) {
         hide_submenu(am);
         return;
     }
-
-    g_print("show_submenu_for: showing submenu for cat=%d\n", cat);
 
     gint y = 0;
     if (gtk_widget_translate_coordinates(am->cat_btns[cat], am->main_menu, 0, 0, NULL, &y)) {
@@ -434,7 +447,9 @@ static void show_submenu_for(AppMenu *am, int cat) {
         gtk_widget_set_margin_top(am->sub_menu, 0);
     }
 
-    gtk_widget_show_all(am->sub_menu);
+    /* sub_menu has no_show_all=TRUE so show_all() on it would be a no-op. */
+    gtk_container_foreach(GTK_CONTAINER(am->sub_menu), show_child_cb, NULL);
+    gtk_widget_show(am->sub_menu);
 }
 
 static gboolean on_cat_enter(GtkWidget *widget, GdkEventCrossing *event, gpointer user_data) {
@@ -630,6 +645,10 @@ int main(int argc, char **argv) {
     };
 
     for (int i = 0; i < CAT_COUNT; i++) {
+        if (!category_has_commands(&am, i)) {
+            am.cat_btns[i] = NULL;
+            continue;
+        }
         GtkWidget *btn = make_menu_item(cat_labels[i], "›", FALSE);
         g_object_set_data(G_OBJECT(btn), "ivy-cat", GINT_TO_POINTER(i));
         g_signal_connect(btn, "enter-notify-event", G_CALLBACK(on_cat_enter), &am);

@@ -173,3 +173,14 @@ defaults (US-Intl, tap+natural scroll, foot/fuzzel de autostart `foot`).
 - HD 4000: se houver tela preta, testar `IVY_DISABLE_DIRECT_SCANOUT=1`.
 - Arquivos copiados do Anvil têm `#[cfg(feature = "debug")]`/`"xwayland"`
   mortos/inativos — não assuma que estão ligados.
+
+## Language Policy
+
+This project documentation is primarily in **English**. Technical decisions, configuration options, and code comments use English to ensure clarity and consistency across contributors.
+
+**Portuguese** is used only for:
+- Chat conversations within the development team
+- Personal notes or informal communication
+- User support in Portuguese when requested
+
+All new documentation, README updates, and configuration examples should be in English. Portuguese translations can be maintained separately if needed.

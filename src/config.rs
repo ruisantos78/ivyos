@@ -144,7 +144,7 @@ impl Default for AppsConfig {
     fn default() -> Self {
         Self {
             terminal: "foot".into(),
-            launcher: "fuzzel".into(),
+            launcher: "ivy-spotlight".into(),
             app_center: "ivy-launchpad".into(),
             autostart: default_autostart(),
         }
@@ -273,4 +273,16 @@ fn default_path() -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     Some(base.join("ivy").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn default_autostart_contains_foot() {
+        let cfg = Config::default();
+        assert_eq!(cfg.apps.autostart, vec!["foot".to_string()]);
+        assert_eq!(cfg.apps.launcher, "ivy-spotlight");
+    }
 }

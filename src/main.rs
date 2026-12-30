@@ -140,6 +140,7 @@ fn run_ctl(args: &[String]) {
                 eprintln!("ivy ctl: falha ao enviar comando: {err}");
                 std::process::exit(1);
             }
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         }
         Err(err) => {
             eprintln!("ivy ctl: não foi possível conectar em {}: {err}", path.display());
