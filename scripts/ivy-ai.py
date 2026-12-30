@@ -38,7 +38,8 @@ IVY_SKILLS: list[str] = [
     "- ivy-launchpad: Open Ivy's fullscreen app Launchpad. Run detached: `setsid -f ivy-launchpad >/dev/null 2>&1`.",
     "- ivy-app-menu: Open active application menu dropdown. Run detached: `setsid -f ivy-app-menu >/dev/null 2>&1`.",
     "- ivy-spotlight: Open Spotlight launcher. Run detached: `setsid -f ivy-spotlight >/dev/null 2>&1`.",
-    "- ivy ctl <cmd>: Control the running Ivy compositor (no setsid needed). Commands: `toggle-overview` (Mission Control), `window minimize`, `window close`, `window toggle-fullscreen`, `quit`.",
+    "- ivy-settings: Open Ivy OS visual Settings app (Wi-Fi, Bluetooth, Display, Sound, Wallpaper, Spaces, Keyboard, Trackpad, Apps, Pamela AI, General). Run detached: `setsid -f ivy-settings >/dev/null 2>&1`.",
+    "- ivy ctl <cmd>: Control the running Ivy compositor (no setsid needed). Commands: `toggle-overview` (Mission Control), `window minimize`, `window close`, `window toggle-fullscreen`, `reload-config`, `quit`.",
 ]
 
 
