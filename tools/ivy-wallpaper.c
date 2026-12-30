@@ -90,22 +90,38 @@ static char *resolve_wallpaper_path(int argc, char **argv) {
         return g_strdup(env_path);
     }
     const char *home = g_get_home_dir();
-    if (!home || !home[0]) {
-        return NULL;
-    }
-    static const char *const candidates[] = {
-        ".config/ivy/wallpaper.jpg",
-        ".config/ivy/wallpaper.jpeg",
-        ".config/ivy/wallpaper.png",
-        ".config/ivy/wallpaper.webp",
-        "Downloads/group-tropical-green-leaves.jpg",
-    };
-    for (size_t i = 0; i < G_N_ELEMENTS(candidates); i++) {
-        char *full = g_build_filename(home, candidates[i], NULL);
-        if (access(full, R_OK) == 0) {
-            return full;
+    if (home && home[0]) {
+        static const char *const user_candidates[] = {
+            ".config/ivy/wallpaper.jpg",
+            ".config/ivy/wallpaper.jpeg",
+            ".config/ivy/wallpaper.png",
+            ".config/ivy/wallpaper.webp",
+        };
+        for (size_t i = 0; i < G_N_ELEMENTS(user_candidates); i++) {
+            char *full = g_build_filename(home, user_candidates[i], NULL);
+            if (access(full, R_OK) == 0) {
+                return full;
+            }
+            g_free(full);
         }
-        g_free(full);
+    }
+
+    static const char *const system_candidates[] = {
+        "/opt/ivy/wallpaper.jpg",
+        "/usr/share/ivy/wallpaper.jpg",
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(system_candidates); i++) {
+        if (access(system_candidates[i], R_OK) == 0) {
+            return g_strdup(system_candidates[i]);
+        }
+    }
+
+    if (home && home[0]) {
+        char *dev_wp = g_build_filename(home, "projects/ivy/branding/ivy-os-wallpaper.jpg", NULL);
+        if (access(dev_wp, R_OK) == 0) {
+            return dev_wp;
+        }
+        g_free(dev_wp);
     }
     return NULL;
 }

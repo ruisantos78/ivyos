@@ -17,6 +17,7 @@ All native UI helpers are built with **GTK3** (`gtk+-3.0`) and **gtk-layer-shell
 | `tools/ivy-control-center.c` | `ivy-control-center` | `-lm` | macOS-style Control Center / media panel |
 | `tools/ivy-launchpad.c` | `ivy-launchpad` | `gio-unix-2.0` | Fullscreen app launcher overlay |
 | `tools/ivy-network-menu.c` | `ivy-network-menu` | `gio-unix-2.0` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
+| `tools/ivy-settings.c` | `ivy-settings` | `gio-unix-2.0 json-glib-1.0` | iPadOS-style visual Settings app (top-level window, no layer-shell) |
 | `tools/ivy-wallpaper.c` | `ivy-wallpaper` | `-lm` | Background layer-shell wallpaper client (`IVY_WALLPAPER` or arg; brand gradient fallback) |
 
 ### Build commands
@@ -33,6 +34,9 @@ gcc -O2 -Wall -Wextra tools/ivy-launchpad.c -o target/release/ivy-launchpad \
 
 gcc -O2 -Wall -Wextra tools/ivy-network-menu.c -o target/release/ivy-network-menu \
     $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
+
+gcc -O2 -Wall -Wextra tools/ivy-settings.c -o target/release/ivy-settings \
+    $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0 json-glib-1.0)
 
 gcc -O2 -Wall -Wextra tools/ivy-wallpaper.c -o target/release/ivy-wallpaper \
     $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
@@ -57,6 +61,7 @@ Handled by `IvyState::handle_ctl_command()` in `src/state.rs`. Sends commands to
 
 - Lifecycle / window management:
   - `ivy ctl quit`
+  - `ivy ctl reload-config` (reload `~/.config/ivy/config.toml` and apply keyboard, trackpad, and menu bar settings live)
   - `ivy ctl toggle-overview` / `ivy ctl window overview` (Mission Control)
   - `ivy ctl close-focused` / `ivy ctl window close`
   - `ivy ctl window minimize`
