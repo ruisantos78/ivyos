@@ -303,7 +303,13 @@ def wait_enter() -> None:
         pass
 
 
-def run_in_terminal(base_url: str, api_key: str, model: str, prompt: str) -> int:
+def run_in_terminal(
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    wait_at_end: bool = True,
+) -> int:
     model = detect_model(base_url, model)
     print(f"\033[1;32mPamela\033[0m ({model})", flush=True)
     print(f"Request: {prompt}\n", flush=True)
@@ -330,13 +336,15 @@ def run_in_terminal(base_url: str, api_key: str, model: str, prompt: str) -> int
         if saw_thinking:
             sys.stdout.write("\033[0m\n")
         print(f"\nError:   HTTP {err.code}: {detail}")
-        wait_enter()
+        if wait_at_end:
+            wait_enter()
         return 1
     except Exception as err:
         if saw_thinking:
             sys.stdout.write("\033[0m\n")
         print(f"\nError:   {err}")
-        wait_enter()
+        if wait_at_end:
+            wait_enter()
         return 1
 
     if saw_thinking:
@@ -346,7 +354,8 @@ def run_in_terminal(base_url: str, api_key: str, model: str, prompt: str) -> int
         print(f"Notes:   {explanation}")
     if not command:
         print("No command suggested.")
-        wait_enter()
+        if wait_at_end:
+            wait_enter()
         return 0
 
     print(f"\033[1;33mCommand:\033[0m {command}\n", flush=True)
@@ -362,7 +371,8 @@ def run_in_terminal(base_url: str, api_key: str, model: str, prompt: str) -> int
     else:
         print("Cancelled.")
 
-    wait_enter()
+    if wait_at_end:
+        wait_enter()
     return 0
 
 
@@ -443,10 +453,15 @@ def parse_args(argv: list[str]) -> tuple[bool, bool, bool, str]:
 
 def main() -> int:
     dry_run, in_terminal, prompt_dmenu, prompt = parse_args(sys.argv[1:])
-    if not prompt and not dry_run and not in_terminal and (
-        prompt_dmenu or not sys.stdin.isatty() or len(sys.argv) == 1
-    ):
-        prompt = prompt_via_dmenu()
+    interactive_tty = sys.stdin.isatty() and sys.stdout.isatty()
+    if not prompt and not dry_run and not in_terminal:
+        if prompt_dmenu or not interactive_tty:
+            prompt = prompt_via_dmenu()
+        else:
+            try:
+                prompt = input("Ask Pamela: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                return 0
     if not prompt:
         if dry_run:
             print("No prompt provided.", file=sys.stderr)
@@ -455,9 +470,11 @@ def main() -> int:
     base_url, api_key, configured_model = load_config()
 
     if in_terminal:
-        return run_in_terminal(base_url, api_key, configured_model, prompt)
+        return run_in_terminal(base_url, api_key, configured_model, prompt, wait_at_end=True)
 
     if not dry_run:
+        if interactive_tty and not prompt_dmenu:
+            return run_in_terminal(base_url, api_key, configured_model, prompt, wait_at_end=False)
         return spawn_terminal(prompt)
 
     model = detect_model(base_url, configured_model)
