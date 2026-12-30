@@ -1,0 +1,2 @@
+terminal_cmd = "foot -e"
+auto_detect_launch_prefix = false

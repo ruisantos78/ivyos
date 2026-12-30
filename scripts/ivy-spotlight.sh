@@ -1,18 +1,32 @@
 #!/bin/sh
-# Ivy Spotlight launcher: uses Vicinae if installed, falling back to fuzzel.
-# Use --daemon in autostart to start `vicinae server` inside the Wayland session.
+# Ivy Spotlight launcher:
+# Supports IVY_SPOTLIGHT=walker|vicinae|fuzzel; default auto-order is
+# Walker (with Elephant daemon) -> Vicinae -> fuzzel.
 set -eu
 
-resolve_vicinae_bin() {
-    if command -v vicinae >/dev/null 2>&1; then
-        command -v vicinae
+resolve_bin() {
+    name="$1"
+    if command -v "$name" >/dev/null 2>&1; then
+        command -v "$name"
         return 0
     fi
-    if [ -x "$HOME/.local/bin/vicinae" ]; then
-        printf '%s\n' "$HOME/.local/bin/vicinae"
+    if [ -x "$HOME/.local/bin/$name" ]; then
+        printf '%s\n' "$HOME/.local/bin/$name"
         return 0
     fi
     return 1
+}
+
+start_walker_services() {
+    walker_bin="$1"
+    if elephant_bin=$(resolve_bin elephant); then
+        if ! pgrep -u "$(id -u)" -x elephant >/dev/null 2>&1; then
+            "$elephant_bin" >/dev/null 2>&1 &
+        fi
+    fi
+    if ! pgrep -u "$(id -u)" -f 'walker.*--gapplication-service' >/dev/null 2>&1; then
+        "$walker_bin" --gapplication-service >/dev/null 2>&1 &
+    fi
 }
 
 start_vicinae_server() {
@@ -37,18 +51,58 @@ wait_for_vicinae_socket() {
     return 0
 }
 
-if VICINAE_BIN=$(resolve_vicinae_bin); then
-    if [ "${1:-}" = "--daemon" ]; then
-        start_vicinae_server "$VICINAE_BIN" || true
+run_walker() {
+    walker_bin="$1"
+    mode="${2:-}"
+    start_walker_services "$walker_bin"
+    if [ "$mode" = "--daemon" ]; then
         exit 0
     fi
-    if start_vicinae_server "$VICINAE_BIN"; then
+    exec "$walker_bin"
+}
+
+run_vicinae() {
+    vicinae_bin="$1"
+    mode="${2:-}"
+    if [ "$mode" = "--daemon" ]; then
+        start_vicinae_server "$vicinae_bin" || true
+        exit 0
+    fi
+    if start_vicinae_server "$vicinae_bin"; then
         wait_for_vicinae_socket
     fi
-    exec "$VICINAE_BIN" toggle
-fi
+    exec "$vicinae_bin" toggle
+}
 
-if [ "${1:-}" = "--daemon" ]; then
+MODE="${1:-}"
+CHOICE="${IVY_SPOTLIGHT:-auto}"
+
+case "$CHOICE" in
+    walker)
+        if WALKER_BIN=$(resolve_bin walker); then
+            run_walker "$WALKER_BIN" "$MODE"
+        fi
+        ;;
+    vicinae)
+        if VICINAE_BIN=$(resolve_bin vicinae); then
+            run_vicinae "$VICINAE_BIN" "$MODE"
+        fi
+        ;;
+    fuzzel)
+        [ "$MODE" = "--daemon" ] && exit 0
+        exec fuzzel
+        ;;
+    *)
+        if WALKER_BIN=$(resolve_bin walker); then
+            run_walker "$WALKER_BIN" "$MODE"
+        fi
+        if VICINAE_BIN=$(resolve_bin vicinae); then
+            run_vicinae "$VICINAE_BIN" "$MODE"
+        fi
+        ;;
+esac
+
+if [ "$MODE" = "--daemon" ]; then
     exit 0
 fi
 

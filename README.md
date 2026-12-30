@@ -77,7 +77,7 @@ ivy --winit
 
 For starting a session with PipeWire audio and wallpaper (via `ivy-wallpaper` reading `IVY_WALLPAPER`), use `scripts/ivy-launch.sh`. All CLI arguments (including `ctl ...`, `--help`, and `--winit`) are forwarded directly to the `ivy` binary; `ctl` and help calls skip audio/wallpaper setup.
 
-Spotlight (`Cmd+Space`) invokes `ivy-spotlight`, which launches **Vicinae** (`vicinae toggle`, auto-starting `vicinae server`) when installed (`yay -S vicinae-bin`, `yay -S vicinae`, or extracted AppImage in `~/.local/bin/vicinae`) and falls back to `fuzzel`.
+Spotlight (`Cmd+Space`) invokes `ivy-spotlight`, which supports `IVY_SPOTLIGHT=walker|vicinae|fuzzel` with automatic order **Walker (+ Elephant)** → **Vicinae** → **fuzzel**. Reference configs for Walker + Elephant + the **Lemonade AI** command assistant (`scripts/ivy-ai.py`, `http://cortana:13305`) live in `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`: press `Enter` on **Ask Lemonade AI** or type `$ <request>` to open `foot` immediately with live streamed reasoning (`thinking`), `Ctrl+C` abort, and explicit `[y/N]` confirmation before running any suggested command.
 
 By default, Ivy starts directly on the desktop (empty `apps.autostart` in defaults; example configs start `ivy-wallpaper`, `ivy-spotlight --daemon`, and `waybar`). Open a terminal anytime with `Cmd+Return`, Spotlight, or the top bar menu.
 

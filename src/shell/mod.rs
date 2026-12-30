@@ -869,9 +869,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     let ns = layer.namespace();
                     if interactivity != KeyboardInteractivity::None
                         || ns == "vicinae"
+                        || ns == "walker"
                         || ns == "launcher"
                     {
-                        // Never auto-hide or measure interactive overlays (e.g. Vicinae/fuzzel) as the menu bar.
+                        // Never auto-hide or measure interactive overlays (e.g. Walker/Vicinae/fuzzel) as the menu bar.
                         continue;
                     }
                     layers.push(layer.clone());
