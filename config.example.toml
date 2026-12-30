@@ -49,3 +49,5 @@ autohide_menu_bar = false
 # true (padrão): traduz atalhos estilo macOS com Cmd (C/V/X/Z/A/F/S/T/W/R/L/N/P)
 # para Ctrl (e Ctrl+Shift+C/V/N em terminais).
 macos_shortcuts = true
+# Extra case-insensitive app_id/title substrings to force as centered floating dialogs.
+dialog_rules = []
