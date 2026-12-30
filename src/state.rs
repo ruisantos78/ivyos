@@ -265,7 +265,7 @@ fn format_app_display_name(app_id: &str, title: &str) -> String {
         return truncate_chars(t, 24);
     }
 
-    "Aplicativo".to_string()
+    "Application".to_string()
 }
 
 /// Estado físico dos modificadores relevantes para síntese segura de atalhos.
@@ -333,8 +333,10 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub clock: Clock<Monotonic>,
     pub pointer: PointerHandle<IvyState<BackendData>>,
 
-    /// Mission Control (preview das janelas do Space atual).
+    /// Mission Control (preview of open windows across Spaces).
     pub show_window_preview: bool,
+    /// Horizontal scroll offset (logical px) for the 3x2 overview grid when > 6 windows.
+    pub overview_scroll_x: f64,
 
     /// Autohide da barra superior (layer `Top`): visível só com o ponteiro
     /// no topo do output, estilo fullscreen do macOS.
@@ -921,6 +923,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             pointer,
             clock,
             show_window_preview: false,
+            overview_scroll_x: 0.0,
             menu_bar_visible: true,
             hidden_menu_layers: Vec::new(),
             fullscreen_windows: Vec::new(),
@@ -958,7 +961,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
 
     pub fn close_button_json(visible: bool) -> &'static str {
         if visible {
-            "{\"text\":\"✕\",\"tooltip\":\"Fechar aplicativo ativo (Cmd+Q)\"}\n"
+            "{\"text\":\"✕\",\"tooltip\":\"Close active application (Cmd+Q)\"}\n"
         } else {
             "{\"text\":\"\"}\n"
         }
@@ -1671,7 +1674,7 @@ mod tests {
         assert_eq!(format_app_display_name("org.gnome.Nautilus", "Home"), "Nautilus");
         assert_eq!(format_app_display_name("my-cool_app.desktop", ""), "My Cool App");
         assert_eq!(format_app_display_name("", "Minha Janela"), "Minha Janela");
-        assert_eq!(format_app_display_name("", ""), "Aplicativo");
+        assert_eq!(format_app_display_name("", ""), "Application");
     }
 
     #[test]

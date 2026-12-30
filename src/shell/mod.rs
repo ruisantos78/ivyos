@@ -210,6 +210,38 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
         if zone_changed && self.transition.is_none() && !self.show_window_preview {
             self.map_active_focused();
         }
+        // Auto-focus exclusive Top/Overlay layer surfaces (e.g. Vicinae, fuzzel)
+        // as soon as they commit a buffer, and restore app focus when hidden.
+        let layer_info = self.space.outputs().find_map(|o| {
+            let map = layer_map_for_output(o);
+            let _layer = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)?;
+            let cached = with_states(surface, |states| {
+                *states.cached_state.get::<LayerSurfaceCachedState>().current()
+            });
+            Some((cached.layer, cached.keyboard_interactivity))
+        });
+        if let Some((layer, interactivity)) = layer_info {
+            if matches!(layer, Layer::Top | Layer::Overlay) {
+                let has_buffer = surface_has_buffer(surface);
+                if interactivity == KeyboardInteractivity::Exclusive && has_buffer {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        if keyboard.current_focus().as_ref() != Some(surface) {
+                            let serial = SERIAL_COUNTER.next_serial();
+                            keyboard.set_focus(self, Some(surface.clone()), serial);
+                        }
+                    }
+                } else if (interactivity == KeyboardInteractivity::None || !has_buffer)
+                    && self
+                        .seat
+                        .get_keyboard()
+                        .and_then(|kb| kb.current_focus())
+                        .as_ref()
+                        == Some(surface)
+                {
+                    self.refocus_active_window();
+                }
+            }
+        }
         self.sync_close_button_watchers();
     }
 }
@@ -307,7 +339,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn focused_window_in(&self, idx: usize) -> Option<Window> {
-        let ws = &self.workspaces[idx];
+        let ws = self.workspaces.get(idx)?;
         ws.focused
             .clone()
             .filter(|w| w.alive() && ws.windows.iter().any(|x| same_window(x, w)))
@@ -565,9 +597,18 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn switch_space_relative(&mut self, dir: i32) {
+        if dir > 0
+            && self.active_workspace + 1 >= self.workspaces.len()
+            && self
+                .workspaces
+                .get(self.active_workspace)
+                .is_some_and(|ws| ws.windows.is_empty())
+        {
+            return;
+        }
         let target = (self.active_workspace as i32 + dir).max(0) as usize;
-        // Para frente além do último: cria um Space novo vazio (como no macOS
-        // ao arrastar/ativar "desktop" novo). Para trás no início: nada.
+        // Moving right past the last non-empty Space creates one empty Space (macOS behavior).
+        // Moving left past the first Space or right past an already-empty last Space is a no-op.
         if dir > 0 {
             self.switch_to_workspace(target, dir);
         } else if target != self.active_workspace {
@@ -677,11 +718,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     /// Mission Control: map all apps across all Spaces for thumbnail preview
-    /// (rendered in a 3-column grid by `render::space_preview_elements`), or
+    /// (rendered in an iPadOS-style 3x2 grid by `render::space_preview_elements`), or
     /// return to normal view (only the focused app).
     /// Window sizes are preserved; `space_preview_elements` scales thumbnails.
     pub fn set_overview(&mut self, on: bool, _grid: bool) {
         self.finish_transition_instant();
+        self.overview_scroll_x = 0.0;
         if on {
             let windows: Vec<Window> = self
                 .workspaces
@@ -750,6 +792,19 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.set_installed_apps_overview(!is_open);
     }
 
+    /// Scroll the iPadOS-style 3x2 overview grid horizontally when > 6 windows are open.
+    pub fn scroll_overview(&mut self, delta_x: f64) {
+        let count = self
+            .space
+            .outputs()
+            .next()
+            .map(|o| self.space.elements_for_output(o).count())
+            .unwrap_or(0);
+        let area = self.output_area();
+        let max_scroll = crate::render::overview_max_scroll_x(area, count);
+        self.overview_scroll_x = (self.overview_scroll_x + delta_x).clamp(0.0, max_scroll);
+    }
+
     pub fn restore_hidden_menu_layers(&mut self) {
         self.hidden_menu_layers.retain(|(_, l)| l.alive());
         let hidden = std::mem::take(&mut self.hidden_menu_layers);
@@ -804,16 +859,20 @@ impl<BackendData: Backend> IvyState<BackendData> {
             {
                 let map = layer_map_for_output(output);
                 for layer in map.layers_on(Layer::Top) {
-                    let exclusive = with_states(layer.wl_surface(), |states| {
+                    let interactivity = with_states(layer.wl_surface(), |states| {
                         states
                             .cached_state
                             .get::<LayerSurfaceCachedState>()
                             .current()
                             .keyboard_interactivity
-                            == KeyboardInteractivity::Exclusive
                     });
-                    if exclusive {
-                        // Never auto-hide or measure exclusive overlays (e.g. Vicinae/fuzzel) as the menu bar.
+                    let ns = layer.namespace();
+                    if interactivity != KeyboardInteractivity::None
+                        || ns == "vicinae"
+                        || ns == "walker"
+                        || ns == "launcher"
+                    {
+                        // Never auto-hide or measure interactive overlays (e.g. Walker/Vicinae/fuzzel) as the menu bar.
                         continue;
                     }
                     layers.push(layer.clone());
@@ -995,6 +1054,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
     pub fn cleanup_workspaces(&mut self) {
         self.fullscreen_windows.retain(|s| s.alive());
         self.client_decorations.retain(|s, _| s.alive());
+        if self.workspaces.is_empty() {
+            self.workspaces.push(Workspace::default());
+        }
+        self.active_workspace = self.active_workspace.min(self.workspaces.len() - 1);
         let prev_focus_surface = self
             .focused_window()
             .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
@@ -1044,6 +1107,11 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn cleanup_empty_spaces(&mut self) {
+        // Never remove empty trailing workspaces while a gesture or transition
+        // references a target workspace index.
+        if self.gesture.is_some() || self.transition.is_some() {
+            return;
+        }
         if self.workspaces.len() <= 1 {
             return;
         }
@@ -1065,6 +1133,14 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.workspaces = kept;
         self.active_workspace = new_active;
     }
+}
+
+/// Return true if the Wayland surface currently has an attached buffer.
+pub fn surface_has_buffer(surface: &WlSurface) -> bool {
+    smithay::backend::renderer::utils::with_renderer_surface_state(surface, |state| {
+        state.buffer().is_some()
+    })
+    .unwrap_or(false)
 }
 
 fn ensure_initial_configure(

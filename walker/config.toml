@@ -1,0 +1,43 @@
+force_keyboard_focus = true
+close_when_open = true
+click_to_close = true
+single_click_activation = true
+
+[placeholders]
+"default" = { input = "Search apps... (Enter on Lemonade AI or $ <prompt>)", list = "No Results" }
+"menus:ai" = { input = "Ask Lemonade AI...", list = "Press Enter" }
+
+[providers]
+default = [
+  "desktopapplications",
+  "menus:ai",
+  "calc",
+]
+empty = [
+  "menus:ai",
+  "desktopapplications",
+]
+
+[providers.argument_delimiter]
+"menus:ai" = " "
+
+[[providers.prefixes]]
+prefix = "$"
+provider = "menus:ai"
+
+[[providers.prefixes]]
+prefix = "!pkg "
+provider = "archlinuxpkgs"
+
+[[providers.prefixes]]
+prefix = ">"
+provider = "runner"
+
+[[providers.prefixes]]
+prefix = "="
+provider = "calc"
+
+[providers.actions]
+"menus:ai" = [
+  { action = "ask", label = "ask AI", default = true, bind = "Return", after = "Close" },
+]

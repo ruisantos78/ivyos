@@ -181,7 +181,7 @@ static void unescape_nmcli_colons(char *s) {
 static void refresh_wifi(ControlCenter *cc) {
     gboolean active = FALSE;
     const char *icon_name = "network-wireless-offline-symbolic";
-    char subtitle[128] = "Desativado";
+    char subtitle[128] = "Off";
 
     char *radio = run_cmd_capture("nmcli -t -f WIFI g 2>/dev/null");
     char *devs = run_cmd_capture("nmcli -t -f TYPE,STATE,CONNECTION dev 2>/dev/null");
@@ -197,7 +197,7 @@ static void refresh_wifi(ControlCenter *cc) {
                 active = TRUE;
                 icon_name = "network-wireless-signal-excellent-symbolic";
                 snprintf(subtitle, sizeof(subtitle), "%s",
-                         ssid[0] != '\0' ? ssid : "Conectado");
+                         ssid[0] != '\0' ? ssid : "Connected");
                 g_free(ssid);
                 found_conn = TRUE;
                 break;
@@ -220,7 +220,7 @@ static void refresh_wifi(ControlCenter *cc) {
     if (!found_conn && radio && strncmp(radio, "enabled", 7) == 0) {
         active = TRUE;
         icon_name = "network-wireless-signal-excellent-symbolic";
-        snprintf(subtitle, sizeof(subtitle), "Ativado");
+        snprintf(subtitle, sizeof(subtitle), "On");
     }
 
     g_free(radio);
@@ -243,7 +243,7 @@ static void refresh_wifi(ControlCenter *cc) {
 static void refresh_bluetooth(ControlCenter *cc) {
     gboolean powered = FALSE;
     const char *icon_name = "bluetooth-disabled-symbolic";
-    char subtitle[128] = "Desativado";
+    char subtitle[128] = "Off";
 
     char *show = run_cmd_capture("bluetoothctl show 2>/dev/null");
     if (show && strstr(show, "Powered: yes") != NULL) {
@@ -277,9 +277,9 @@ static void refresh_bluetooth(ControlCenter *cc) {
         if (count == 1 && first_name[0] != '\0') {
             snprintf(subtitle, sizeof(subtitle), "%s", first_name);
         } else if (count > 1) {
-            snprintf(subtitle, sizeof(subtitle), "%d conectados", count);
+            snprintf(subtitle, sizeof(subtitle), "%d connected", count);
         } else {
-            snprintf(subtitle, sizeof(subtitle), "Ativado");
+            snprintf(subtitle, sizeof(subtitle), "On");
         }
     }
 
@@ -342,12 +342,12 @@ static void refresh_volume(ControlCenter *cc) {
 
     char label[32];
     if (muted) {
-        snprintf(label, sizeof(label), "Mudo");
-        gtk_button_set_label(GTK_BUTTON(cc->mute_btn), "Ativar som");
+        snprintf(label, sizeof(label), "Muted");
+        gtk_button_set_label(GTK_BUTTON(cc->mute_btn), "Unmute");
         gtk_style_context_add_class(gtk_widget_get_style_context(cc->mute_btn), "active");
     } else {
         snprintf(label, sizeof(label), "%d%%", pct);
-        gtk_button_set_label(GTK_BUTTON(cc->mute_btn), "Silenciar");
+        gtk_button_set_label(GTK_BUTTON(cc->mute_btn), "Mute");
         gtk_style_context_remove_class(gtk_widget_get_style_context(cc->mute_btn), "active");
     }
     gtk_label_set_text(GTK_LABEL(cc->vol_pct), label);
@@ -398,7 +398,7 @@ static void refresh_battery(ControlCenter *cc) {
     gtk_style_context_remove_class(bar_ctx, "crit");
 
     if (bat_dir[0] == '\0') {
-        gtk_label_set_text(GTK_LABEL(cc->bat_status), "Energia AC");
+        gtk_label_set_text(GTK_LABEL(cc->bat_status), "AC Power");
         gtk_label_set_text(GTK_LABEL(cc->bat_pct), "—");
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(cc->bat_bar), 1.0);
         return;
@@ -415,24 +415,24 @@ static void refresh_battery(ControlCenter *cc) {
     if (cap < 0) cap = 0;
     if (cap > 100) cap = 100;
 
-    const char *status_pt = "Na bateria";
+    const char *status_en = "On Battery";
     gboolean charging = FALSE;
     if (st_s) {
         if (strcmp(st_s, "Charging") == 0) {
-            status_pt = "Carregando";
+            status_en = "Charging";
             charging = TRUE;
         } else if (strcmp(st_s, "Full") == 0) {
-            status_pt = "Completa";
+            status_en = "Full";
             charging = TRUE;
         } else if (strcmp(st_s, "Not charging") == 0) {
-            status_pt = "Conectada";
+            status_en = "Plugged In";
             charging = TRUE;
         }
     }
 
     char pct_label[16];
     snprintf(pct_label, sizeof(pct_label), "%d%%", cap);
-    gtk_label_set_text(GTK_LABEL(cc->bat_status), status_pt);
+    gtk_label_set_text(GTK_LABEL(cc->bat_status), status_en);
     gtk_label_set_text(GTK_LABEL(cc->bat_pct), pct_label);
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(cc->bat_bar), (double)cap / 100.0);
 
@@ -465,15 +465,15 @@ static void refresh_media(ControlCenter *cc) {
             gtk_label_set_text(GTK_LABEL(cc->media_title), meta);
         }
     } else {
-        gtk_label_set_text(GTK_LABEL(cc->media_title), "Nenhuma mídia em reprodução");
+        gtk_label_set_text(GTK_LABEL(cc->media_title), "No media playing");
     }
 
     if (status && strcmp(status, "Playing") == 0) {
-        gtk_label_set_text(GTK_LABEL(cc->media_status), "Reproduzindo");
+        gtk_label_set_text(GTK_LABEL(cc->media_status), "Playing");
     } else if (status && strcmp(status, "Paused") == 0) {
-        gtk_label_set_text(GTK_LABEL(cc->media_status), "Pausado");
+        gtk_label_set_text(GTK_LABEL(cc->media_status), "Paused");
     } else {
-        gtk_label_set_text(GTK_LABEL(cc->media_status), "Parado");
+        gtk_label_set_text(GTK_LABEL(cc->media_status), "Stopped");
     }
 
     g_free(meta);
@@ -825,10 +825,10 @@ int main(int argc, char **argv) {
     GtkWidget *conn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_set_homogeneous(GTK_BOX(conn_row), TRUE);
     cc.wifi_btn = make_conn_tile("Wi-Fi", "network-wireless-offline-symbolic",
-                                 "Clique para gerenciar redes Wi-Fi",
+                                 "Click to manage Wi-Fi networks",
                                  &cc.wifi_icon_box, &cc.wifi_icon, &cc.wifi_sub);
     cc.bt_btn = make_conn_tile("Bluetooth", "bluetooth-disabled-symbolic",
-                               "Clique para gerenciar dispositivos Bluetooth",
+                               "Click to manage Bluetooth devices",
                                &cc.bt_icon_box, &cc.bt_icon, &cc.bt_sub);
     gtk_box_pack_start(GTK_BOX(conn_row), cc.wifi_btn, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(conn_row), cc.bt_btn, TRUE, TRUE, 0);
@@ -837,11 +837,11 @@ int main(int argc, char **argv) {
     /* 1. Som */
     GtkWidget *vol_card = make_card();
     GtkWidget *vol_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *vol_lbl = gtk_label_new("Som");
+    GtkWidget *vol_lbl = gtk_label_new("Sound");
     gtk_style_context_add_class(gtk_widget_get_style_context(vol_lbl), "cc-title");
     cc.vol_pct = gtk_label_new("50%");
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.vol_pct), "cc-value");
-    cc.mute_btn = gtk_button_new_with_label("Silenciar");
+    cc.mute_btn = gtk_button_new_with_label("Mute");
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.mute_btn), "cc-pill");
     gtk_box_pack_start(GTK_BOX(vol_hdr), vol_lbl, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vol_hdr), cc.vol_pct, FALSE, FALSE, 0);
@@ -855,7 +855,7 @@ int main(int argc, char **argv) {
     /* 2. Brilho */
     GtkWidget *bri_card = make_card();
     GtkWidget *bri_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *bri_lbl = gtk_label_new("Brilho");
+    GtkWidget *bri_lbl = gtk_label_new("Brightness");
     gtk_style_context_add_class(gtk_widget_get_style_context(bri_lbl), "cc-title");
     cc.bri_pct = gtk_label_new("100%");
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.bri_pct), "cc-value");
@@ -870,9 +870,9 @@ int main(int argc, char **argv) {
     /* 3. Bateria */
     GtkWidget *bat_card = make_card();
     GtkWidget *bat_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *bat_lbl = gtk_label_new("Bateria");
+    GtkWidget *bat_lbl = gtk_label_new("Battery");
     gtk_style_context_add_class(gtk_widget_get_style_context(bat_lbl), "cc-title");
-    cc.bat_status = gtk_label_new("Na bateria");
+    cc.bat_status = gtk_label_new("On Battery");
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.bat_status), "cc-media-sub");
     cc.bat_pct = gtk_label_new("—");
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.bat_pct), "cc-value");
@@ -886,11 +886,11 @@ int main(int argc, char **argv) {
 
     /* 4. Mídia */
     GtkWidget *med_card = make_card();
-    cc.media_title = gtk_label_new("Nenhuma mídia em reprodução");
+    cc.media_title = gtk_label_new("No media playing");
     gtk_label_set_xalign(GTK_LABEL(cc.media_title), 0.0);
     gtk_label_set_ellipsize(GTK_LABEL(cc.media_title), PANGO_ELLIPSIZE_END);
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.media_title), "cc-media-title");
-    cc.media_status = gtk_label_new("Parado");
+    cc.media_status = gtk_label_new("Stopped");
     gtk_label_set_xalign(GTK_LABEL(cc.media_status), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(cc.media_status), "cc-media-sub");
     GtkWidget *med_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

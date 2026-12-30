@@ -486,7 +486,7 @@ int main(int argc, char **argv) {
     gtk_container_add(GTK_CONTAINER(backdrop), app.content_box);
 
     app.search_entry = gtk_search_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.search_entry), "Buscar aplicativos...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app.search_entry), "Search applications...");
     gtk_widget_set_size_request(app.search_entry, 360, 40);
     gtk_widget_set_halign(app.search_entry, GTK_ALIGN_CENTER);
     gtk_style_context_add_class(gtk_widget_get_style_context(app.search_entry), "search-pill");

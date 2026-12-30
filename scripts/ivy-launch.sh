@@ -1,7 +1,6 @@
 #!/bin/sh
-# Ivy launch wrapper: forwards CLI/ctl calls directly, and starts PipeWire
-# audio (plus optional Wayland wallpaper via IVY_WALLPAPER + swaybg) when
-# launching a compositor session.
+# Ivy launch wrapper: forwards CLI/ctl calls directly, starts PipeWire audio,
+# and exports IVY_WALLPAPER for the in-session ivy-wallpaper client.
 
 set -eu
 
@@ -41,8 +40,19 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl --user enable --now pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
 fi
 
-if [ -n "${IVY_WALLPAPER:-}" ] && [ -r "${IVY_WALLPAPER}" ] && command -v swaybg >/dev/null 2>&1; then
-    swaybg -i "$IVY_WALLPAPER" -m fill >/dev/null 2>&1 &
+if [ -z "${IVY_WALLPAPER:-}" ]; then
+    for wp in \
+        "$HOME/.config/ivy/wallpaper.jpg" \
+        "$HOME/.config/ivy/wallpaper.jpeg" \
+        "$HOME/.config/ivy/wallpaper.png" \
+        "$HOME/.config/ivy/wallpaper.webp" \
+        "$HOME/Downloads/group-tropical-green-leaves.jpg"
+    do
+        if [ -r "$wp" ]; then
+            export IVY_WALLPAPER="$wp"
+            break
+        fi
+    done
 fi
 
 exec "$BIN" "$@"

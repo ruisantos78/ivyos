@@ -123,7 +123,7 @@ impl Default for SpacesConfig {
 }
 
 fn default_autostart() -> Vec<String> {
-    vec!["foot".into()]
+    vec![]
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -262,7 +262,13 @@ pub fn spawn_shell(cmd: &str) {
         .args(["-c", cmd])
         .spawn()
     {
-        Ok(_) => tracing::info!(cmd, "spawn"),
+        Ok(mut child) => {
+            tracing::info!(cmd, "spawn");
+            // Reap spawned child asynchronously to avoid <defunct> zombies.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
         Err(err) => warn!(cmd, ?err, "falha ao spawnar"),
     }
 }
@@ -280,9 +286,9 @@ mod tests {
     use super::Config;
 
     #[test]
-    fn default_autostart_contains_foot() {
+    fn default_autostart_is_empty_for_desktop_startup() {
         let cfg = Config::default();
-        assert_eq!(cfg.apps.autostart, vec!["foot".to_string()]);
+        assert!(cfg.apps.autostart.is_empty());
         assert_eq!(cfg.apps.launcher, "ivy-spotlight");
     }
 }
