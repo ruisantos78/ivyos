@@ -13,7 +13,7 @@
 
   "custom/apple": {
     "format": "♠",
-    "tooltip": "Menu Ivy",
+    "tooltip": "Ivy Menu",
     "menu": "on-click",
     "menu-file": "$HOME/.config/ivy/waybar/menu.xml",
     "menu-actions": {
@@ -33,7 +33,7 @@
   "tray": { "spacing": 10 },
   "custom/control-center": {
     "format": "☰",
-    "tooltip": "Central de Controle",
+    "tooltip": "Control Center",
     "on-click": "sh -c 'command -v ivy-control-center >/dev/null 2>&1 && ivy-control-center || $HOME/.local/bin/ivy-control-center'",
     "on-scroll-up": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%",
     "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%"

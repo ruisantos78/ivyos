@@ -3,7 +3,7 @@
   <object class="GtkMenu" id="menu">
     <child>
       <object class="GtkMenuItem" id="settings">
-        <property name="label">Configurações...</property>
+        <property name="label">Settings...</property>
       </object>
     </child>
     <child>
@@ -11,12 +11,12 @@
     </child>
     <child>
       <object class="GtkMenuItem" id="reboot">
-        <property name="label">Reiniciar</property>
+        <property name="label">Restart</property>
       </object>
     </child>
     <child>
       <object class="GtkMenuItem" id="poweroff">
-        <property name="label">Desligar</property>
+        <property name="label">Shut Down</property>
       </object>
     </child>
     <child>
@@ -24,7 +24,7 @@
     </child>
     <child>
       <object class="GtkMenuItem" id="quit_ivy">
-        <property name="label">Sair do Ivy</property>
+        <property name="label">Quit Ivy</property>
       </object>
     </child>
   </object>

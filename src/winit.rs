@@ -236,6 +236,7 @@ pub fn run_winit(config: Config) {
             let space = &mut state.space;
             let damage_tracker = &mut state.backend_data.damage_tracker;
             let show_window_preview = state.show_window_preview;
+            let overview_scroll_x = state.overview_scroll_x;
 
             let dnd_icon = state.dnd_icon.as_ref();
 
@@ -292,6 +293,7 @@ pub fn run_winit(config: Config) {
                     damage_tracker,
                     age,
                     show_window_preview,
+                    overview_scroll_x,
                 )
                 .map_err(|err| match err {
                     OutputDamageTrackerError::Rendering(err) => err.into(),

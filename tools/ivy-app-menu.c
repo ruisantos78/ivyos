@@ -153,7 +153,7 @@ static void query_active_app(AppMenu *am) {
     am->profile = PROFILE_GENERIC;
     am->has_app = TRUE;
     am->is_fullscreen = FALSE;
-    snprintf(am->display_name, sizeof(am->display_name), "Aplicativo");
+    snprintf(am->display_name, sizeof(am->display_name), "Application");
 
     gchar *argv[] = {"sh", "-c", "ivy ctl active-app", NULL};
     gchar *out = NULL;
@@ -244,78 +244,78 @@ static void on_action_clicked(GtkButton *btn, gpointer user_data) {
 
 static const MenuItemDef *category_items(const AppMenu *am, int cat, size_t *out_len) {
     static const MenuItemDef browser_file[] = {
-        {"Nova aba", "⌘T", "file new-tab"},
-        {"Nova janela", "⌘N", "file new-window"},
-        {"Reabrir aba", "⇧⌘T", "file reopen-tab"},
+        {"New Tab", "⌘T", "file new-tab"},
+        {"New Window", "⌘N", "file new-window"},
+        {"Reopen Closed Tab", "⇧⌘T", "file reopen-tab"},
         {NULL, NULL, NULL},
-        {"Abrir arquivo", "⌘O", "file open"},
-        {"Salvar página", "⌘S", "file save"},
-        {"Imprimir", "⌘P", "file print"},
+        {"Open File...", "⌘O", "file open"},
+        {"Save Page...", "⌘S", "file save"},
+        {"Print...", "⌘P", "file print"},
         {NULL, NULL, NULL},
-        {"Fechar aba", "⌘W", "file close-tab"},
+        {"Close Tab", "⌘W", "file close-tab"},
     };
     static const MenuItemDef browser_edit[] = {
-        {"Desfazer", "⌘Z", "edit undo"},
-        {"Refazer", "⇧⌘Z", "edit redo"},
+        {"Undo", "⌘Z", "edit undo"},
+        {"Redo", "⇧⌘Z", "edit redo"},
         {NULL, NULL, NULL},
-        {"Recortar", "⌘X", "edit cut"},
-        {"Copiar", "⌘C", "edit copy"},
-        {"Colar", "⌘V", "edit paste"},
-        {"Selecionar tudo", "⌘A", "edit select-all"},
+        {"Cut", "⌘X", "edit cut"},
+        {"Copy", "⌘C", "edit copy"},
+        {"Paste", "⌘V", "edit paste"},
+        {"Select All", "⌘A", "edit select-all"},
         {NULL, NULL, NULL},
-        {"Buscar", "⌘F", "edit find"},
+        {"Find", "⌘F", "edit find"},
     };
     static const MenuItemDef browser_view[] = {
-        {"Recarregar", "⌘R", "view reload"},
+        {"Reload", "⌘R", "view reload"},
         {NULL, NULL, NULL},
-        {"Aumentar zoom", "⌘+", "view zoom-in"},
-        {"Diminuir zoom", "⌘-", "view zoom-out"},
-        {"Tamanho real", "⌘0", "view zoom-reset"},
+        {"Zoom In", "⌘+", "view zoom-in"},
+        {"Zoom Out", "⌘-", "view zoom-out"},
+        {"Actual Size", "⌘0", "view zoom-reset"},
         {NULL, NULL, NULL},
-        {"Ferramentas do Dev", "⇧⌘I", "view devtools"},
+        {"Developer Tools", "⇧⌘I", "view devtools"},
     };
     static const MenuItemDef term_file[] = {
-        {"Nova janela", "⌘N", "file new-window"},
+        {"New Window", "⌘N", "file new-window"},
     };
     static const MenuItemDef term_edit[] = {
-        {"Copiar", "⌘C", "edit copy"},
-        {"Colar", "⌘V", "edit paste"},
+        {"Copy", "⌘C", "edit copy"},
+        {"Paste", "⌘V", "edit paste"},
         {NULL, NULL, NULL},
-        {"Buscar no histórico", "⌘F", "edit find"},
+        {"Find in History", "⌘F", "edit find"},
     };
     static const MenuItemDef term_view[] = {
-        {"Aumentar fonte", "⌘+", "view zoom-in"},
-        {"Diminuir fonte", "⌘-", "view zoom-out"},
-        {"Tamanho real", "⌘0", "view zoom-reset"},
+        {"Bigger Font", "⌘+", "view zoom-in"},
+        {"Smaller Font", "⌘-", "view zoom-out"},
+        {"Default Size", "⌘0", "view zoom-reset"},
     };
     static const MenuItemDef gen_file[] = {
-        {"Nova janela", "⌘N", "file new-window"},
-        {"Nova aba", "⌘T", "file new-tab"},
+        {"New Window", "⌘N", "file new-window"},
+        {"New Tab", "⌘T", "file new-tab"},
         {NULL, NULL, NULL},
-        {"Abrir", "⌘O", "file open"},
-        {"Salvar", "⌘S", "file save"},
-        {"Imprimir", "⌘P", "file print"},
+        {"Open...", "⌘O", "file open"},
+        {"Save...", "⌘S", "file save"},
+        {"Print...", "⌘P", "file print"},
         {NULL, NULL, NULL},
-        {"Fechar aba", "⌘W", "file close-tab"},
+        {"Close Tab", "⌘W", "file close-tab"},
     };
     static const MenuItemDef gen_edit[] = {
-        {"Desfazer", "⌘Z", "edit undo"},
-        {"Refazer", "⇧⌘Z", "edit redo"},
+        {"Undo", "⌘Z", "edit undo"},
+        {"Redo", "⇧⌘Z", "edit redo"},
         {NULL, NULL, NULL},
-        {"Recortar", "⌘X", "edit cut"},
-        {"Copiar", "⌘C", "edit copy"},
-        {"Colar", "⌘V", "edit paste"},
-        {"Selecionar tudo", "⌘A", "edit select-all"},
+        {"Cut", "⌘X", "edit cut"},
+        {"Copy", "⌘C", "edit copy"},
+        {"Paste", "⌘V", "edit paste"},
+        {"Select All", "⌘A", "edit select-all"},
         {NULL, NULL, NULL},
-        {"Buscar", "⌘F", "edit find"},
+        {"Find", "⌘F", "edit find"},
     };
     static const MenuItemDef gen_view[] = {
-        {"Aumentar zoom", "⌘+", "view zoom-in"},
-        {"Diminuir zoom", "⌘-", "view zoom-out"},
-        {"Tamanho real", "⌘0", "view zoom-reset"},
+        {"Zoom In", "⌘+", "view zoom-in"},
+        {"Zoom Out", "⌘-", "view zoom-out"},
+        {"Actual Size", "⌘0", "view zoom-reset"},
     };
     static const MenuItemDef common_window[] = {
-        {"Minimizar", "⌘M", "window minimize"},
+        {"Minimize", "⌘M", "window minimize"},
         {"Mission Control", "F3", "window overview"},
     };
 
@@ -427,7 +427,7 @@ static void show_submenu_for(AppMenu *am, int cat) {
 
     if (cat == CAT_VIEW && am->has_app) {
         gtk_box_pack_start(GTK_BOX(am->sub_menu), make_separator(), FALSE, FALSE, 0);
-        const char *fs_label = am->is_fullscreen ? "Sair da tela cheia" : "Tela cheia";
+        const char *fs_label = am->is_fullscreen ? "Exit Full Screen" : "Enter Full Screen";
         GtkWidget *fs_btn = make_menu_item(fs_label, "", FALSE);
         g_object_set_data(G_OBJECT(fs_btn), "ivy-cmd", (gpointer)"view toggle-fullscreen");
         g_signal_connect(fs_btn, "clicked", G_CALLBACK(on_action_clicked), am);
@@ -638,10 +638,10 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(am.row_box), am.main_menu, FALSE, FALSE, 0);
 
     const char *cat_labels[CAT_COUNT] = {
-        am.profile == PROFILE_TERMINAL ? "Terminal" : "Arquivo",
-        "Editar",
-        "Visualizar",
-        "Janela",
+        am.profile == PROFILE_TERMINAL ? "Terminal" : "File",
+        "Edit",
+        "View",
+        "Window",
     };
 
     for (int i = 0; i < CAT_COUNT; i++) {
@@ -660,7 +660,7 @@ int main(int argc, char **argv) {
     if (am.has_app) {
         gtk_box_pack_start(GTK_BOX(am.main_menu), make_separator(), FALSE, FALSE, 0);
         char close_label[160];
-        snprintf(close_label, sizeof(close_label), "Fechar %s", am.display_name);
+        snprintf(close_label, sizeof(close_label), "Quit %s", am.display_name);
         GtkWidget *close_btn = make_menu_item(close_label, "⌘Q", TRUE);
         g_object_set_data(G_OBJECT(close_btn), "ivy-cmd", (gpointer)"close-focused");
         g_signal_connect(close_btn, "enter-notify-event", G_CALLBACK(on_close_enter), &am);

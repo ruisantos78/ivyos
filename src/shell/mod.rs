@@ -307,7 +307,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn focused_window_in(&self, idx: usize) -> Option<Window> {
-        let ws = &self.workspaces[idx];
+        let ws = self.workspaces.get(idx)?;
         ws.focused
             .clone()
             .filter(|w| w.alive() && ws.windows.iter().any(|x| same_window(x, w)))
@@ -565,9 +565,18 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn switch_space_relative(&mut self, dir: i32) {
+        if dir > 0
+            && self.active_workspace + 1 >= self.workspaces.len()
+            && self
+                .workspaces
+                .get(self.active_workspace)
+                .is_some_and(|ws| ws.windows.is_empty())
+        {
+            return;
+        }
         let target = (self.active_workspace as i32 + dir).max(0) as usize;
-        // Para frente além do último: cria um Space novo vazio (como no macOS
-        // ao arrastar/ativar "desktop" novo). Para trás no início: nada.
+        // Moving right past the last non-empty Space creates one empty Space (macOS behavior).
+        // Moving left past the first Space or right past an already-empty last Space is a no-op.
         if dir > 0 {
             self.switch_to_workspace(target, dir);
         } else if target != self.active_workspace {
@@ -677,11 +686,12 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     /// Mission Control: map all apps across all Spaces for thumbnail preview
-    /// (rendered in a 3-column grid by `render::space_preview_elements`), or
+    /// (rendered in an iPadOS-style 3x2 grid by `render::space_preview_elements`), or
     /// return to normal view (only the focused app).
     /// Window sizes are preserved; `space_preview_elements` scales thumbnails.
     pub fn set_overview(&mut self, on: bool, _grid: bool) {
         self.finish_transition_instant();
+        self.overview_scroll_x = 0.0;
         if on {
             let windows: Vec<Window> = self
                 .workspaces
@@ -748,6 +758,19 @@ impl<BackendData: Backend> IvyState<BackendData> {
     pub fn show_installed_apps_overview(&mut self) {
         let is_open = self.has_layer_namespace("ivy-launchpad");
         self.set_installed_apps_overview(!is_open);
+    }
+
+    /// Scroll the iPadOS-style 3x2 overview grid horizontally when > 6 windows are open.
+    pub fn scroll_overview(&mut self, delta_x: f64) {
+        let count = self
+            .space
+            .outputs()
+            .next()
+            .map(|o| self.space.elements_for_output(o).count())
+            .unwrap_or(0);
+        let area = self.output_area();
+        let max_scroll = crate::render::overview_max_scroll_x(area, count);
+        self.overview_scroll_x = (self.overview_scroll_x + delta_x).clamp(0.0, max_scroll);
     }
 
     pub fn restore_hidden_menu_layers(&mut self) {
@@ -995,6 +1018,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
     pub fn cleanup_workspaces(&mut self) {
         self.fullscreen_windows.retain(|s| s.alive());
         self.client_decorations.retain(|s, _| s.alive());
+        if self.workspaces.is_empty() {
+            self.workspaces.push(Workspace::default());
+        }
+        self.active_workspace = self.active_workspace.min(self.workspaces.len() - 1);
         let prev_focus_surface = self
             .focused_window()
             .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
@@ -1044,6 +1071,11 @@ impl<BackendData: Backend> IvyState<BackendData> {
     }
 
     pub fn cleanup_empty_spaces(&mut self) {
+        // Never remove empty trailing workspaces while a gesture or transition
+        // references a target workspace index.
+        if self.gesture.is_some() || self.transition.is_some() {
+            return;
+        }
         if self.workspaces.len() <= 1 {
             return;
         }

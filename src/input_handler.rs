@@ -57,6 +57,7 @@ pub enum KeyAction {
     LaunchAppCenter,
     ToggleOverview,
     CloseOverview,
+    ScrollOverview(i32),
     InjectCtrlShortcut {
         keycode: Keycode,
         extra_shift_in_terminal: bool,
@@ -263,6 +264,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
             }
             KeyAction::ToggleOverview => self.toggle_overview(),
             KeyAction::CloseOverview => self.set_overview(false, false),
+            KeyAction::ScrollOverview(dir) => {
+                let step = (self.output_area().size.w as f64 / 3.0).max(120.0);
+                self.scroll_overview(dir as f64 * step);
+            }
             KeyAction::ShowInstalledAppsOverview => self.show_installed_apps_overview(),
             KeyAction::InjectCtrlShortcut {
                 keycode,
@@ -344,9 +349,19 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 let keysym = handle.modified_sym();
 
                 if let KeyState::Pressed = state {
-                    if show_window_preview && keysym == Keysym::Escape {
-                        suppressed_keys.push(keycode);
-                        return FilterResult::Intercept(KeyAction::CloseOverview);
+                    if show_window_preview {
+                        if keysym == Keysym::Escape {
+                            suppressed_keys.push(keycode);
+                            return FilterResult::Intercept(KeyAction::CloseOverview);
+                        }
+                        if keysym == Keysym::Left {
+                            suppressed_keys.push(keycode);
+                            return FilterResult::Intercept(KeyAction::ScrollOverview(-1));
+                        }
+                        if keysym == Keysym::Right {
+                            suppressed_keys.push(keycode);
+                            return FilterResult::Intercept(KeyAction::ScrollOverview(1));
+                        }
                     }
                     if !inhibited {
                         let action = process_keyboard_shortcut(
@@ -418,11 +433,14 @@ impl<BackendData: Backend> IvyState<BackendData> {
     fn window_under_preview(&self, pos: Point<f64, Logical>) -> Option<smithay::desktop::Window> {
         let output = self.space.outputs().next()?;
         let geo = self.space.output_geometry(output)?;
+        if !geo.to_f64().contains(pos) {
+            return None;
+        }
         let windows: Vec<_> = self.space.elements_for_output(output).collect();
         if windows.is_empty() {
             return None;
         }
-        let cells = crate::render::overview_grid_cells(geo, windows.len());
+        let cells = crate::render::overview_grid_cells(geo, windows.len(), self.overview_scroll_x);
         windows
             .into_iter()
             .zip(cells)
@@ -534,6 +552,18 @@ impl<BackendData: Backend> IvyState<BackendData> {
             .unwrap_or_else(|| evt.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.);
         let horizontal_amount_discrete = evt.amount_v120(Axis::Horizontal);
         let vertical_amount_discrete = evt.amount_v120(Axis::Vertical);
+
+        if self.show_window_preview {
+            let delta = if horizontal_amount != 0.0 {
+                horizontal_amount
+            } else {
+                vertical_amount
+            };
+            if delta != 0.0 {
+                self.scroll_overview(delta * 8.0);
+            }
+            return;
+        }
 
         let mut frame = AxisFrame::new(evt.time_msec()).source(evt.source());
         if horizontal_amount != 0.0 {
@@ -775,10 +805,22 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 target = ?gesture.target,
                 "gesture swipe update"
             );
+            if self.show_window_preview && horizontal {
+                self.scroll_overview(-delta.x * 2.0);
+                self.gesture = Some(gesture);
+                return;
+            }
+
             if gesture.target.is_none() && horizontal && gesture.dx.abs() > 10.0 {
                 let dir = if gesture.dx < 0.0 { 1 } else { -1 };
+                let at_empty_last = dir > 0
+                    && self.active_workspace + 1 >= self.workspaces.len()
+                    && self
+                        .workspaces
+                        .get(self.active_workspace)
+                        .is_some_and(|ws| ws.windows.is_empty());
                 let target = self.active_workspace as i32 + dir;
-                if target >= 0 {
+                if target >= 0 && !at_empty_last {
                     let target = target as usize;
                     self.ensure_workspace(target);
                     debug!(fingers = gesture.fingers, target, dir, "gesture swipe target selected");
@@ -900,6 +942,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     );
                     let tr = self.transition.clone();
                     let p = self.gesture_progress(gesture.dx);
+                    self.ensure_workspace(target);
                     self.active_workspace = target;
                     if let Some(mut tr) = tr {
                         let base = self.config.spaces.animation_ms.max(1) as f64;

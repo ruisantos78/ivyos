@@ -75,11 +75,11 @@ Aninhado (dev, dentro de outra sessão gráfica — requer um compositor X11/Way
 ivy --winit
 ```
 
-For starting a session with PipeWire audio (and optional `swaybg` wallpaper via `IVY_WALLPAPER`), use `scripts/ivy-launch.sh`. All CLI arguments (including `ctl ...`, `--help`, and `--winit`) are forwarded directly to the `ivy` binary; `ctl` and help calls skip audio/wallpaper startup.
+For starting a session with PipeWire audio and wallpaper (via `ivy-wallpaper` reading `IVY_WALLPAPER`), use `scripts/ivy-launch.sh`. All CLI arguments (including `ctl ...`, `--help`, and `--winit`) are forwarded directly to the `ivy` binary; `ctl` and help calls skip audio/wallpaper setup.
 
-Spotlight (`Cmd+Space`) invokes `ivy-spotlight`, which launches **Vicinae** (`vicinae toggle`, auto-starting `vicinae server`) when installed (`yay -S vicinae-bin` or `yay -S vicinae`) and automatically falls back to `fuzzel`.
+Spotlight (`Cmd+Space`) invokes `ivy-spotlight`, which launches **Vicinae** (`vicinae toggle`, auto-starting `vicinae server`) when installed (`yay -S vicinae-bin`, `yay -S vicinae`, or extracted AppImage in `~/.local/bin/vicinae`) and falls back to `fuzzel`.
 
-Por padrão o Ivy sobe `foot` (e o que estiver em `apps.autostart`).
+By default, Ivy starts directly on the desktop (empty `apps.autostart` in defaults; example configs start `ivy-wallpaper`, `ivy-spotlight --daemon`, and `waybar`). Open a terminal anytime with `Cmd+Return`, Spotlight, or the top bar menu.
 
 ## Arquitetura
 

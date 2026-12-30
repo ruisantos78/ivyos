@@ -3,12 +3,12 @@
   <object class="GtkMenu" id="menu">
     <child>
       <object class="GtkMenuItem" id="undo">
-        <property name="label">Desfazer  ⌘Z</property>
+        <property name="label">Undo  ⌘Z</property>
       </object>
     </child>
     <child>
       <object class="GtkMenuItem" id="redo">
-        <property name="label">Refazer  ⇧⌘Z</property>
+        <property name="label">Redo  ⇧⌘Z</property>
       </object>
     </child>
     <child>
@@ -16,17 +16,17 @@
     </child>
     <child>
       <object class="GtkMenuItem" id="cut">
-        <property name="label">Recortar  ⌘X</property>
+        <property name="label">Cut  ⌘X</property>
       </object>
     </child>
     <child>
       <object class="GtkMenuItem" id="copy">
-        <property name="label">Copiar  ⌘C</property>
+        <property name="label">Copy  ⌘C</property>
       </object>
     </child>
     <child>
       <object class="GtkMenuItem" id="paste">
-        <property name="label">Colar  ⌘V</property>
+        <property name="label">Paste  ⌘V</property>
       </object>
     </child>
     <child>
@@ -34,7 +34,7 @@
     </child>
     <child>
       <object class="GtkMenuItem" id="select_all">
-        <property name="label">Selecionar tudo  ⌘A</property>
+        <property name="label">Select All  ⌘A</property>
       </object>
     </child>
   </object>
