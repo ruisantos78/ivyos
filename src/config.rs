@@ -16,6 +16,8 @@ pub struct Config {
     pub spaces: SpacesConfig,
     pub apps: AppsConfig,
     pub behavior: BehaviorConfig,
+    #[serde(skip)]
+    pub source_path: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -26,6 +28,7 @@ impl Default for Config {
             spaces: SpacesConfig::default(),
             apps: AppsConfig::default(),
             behavior: BehaviorConfig::default(),
+            source_path: None,
         }
     }
 }
@@ -189,7 +192,7 @@ impl Config {
         let Some(path) = path else {
             return Self::default();
         };
-        match std::fs::read_to_string(&path) {
+        let mut cfg = match std::fs::read_to_string(&path) {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(cfg) => {
                     tracing::info!(?path, "configuracao carregada");
@@ -204,7 +207,13 @@ impl Config {
                 tracing::info!(?path, "sem arquivo de config, usando defaults");
                 Self::default()
             }
-        }
+        };
+        cfg.source_path = Some(path);
+        cfg
+    }
+
+    pub fn reload(&self) -> Self {
+        Self::load(self.source_path.as_deref().and_then(|p| p.to_str()))
     }
 
     pub fn spawn_autostart(&self) {
