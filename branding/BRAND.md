@@ -27,3 +27,4 @@ Guia de referência rápida da marca e paleta oficial do **Ivy OS**, baseado em 
 ## Arquivos
 
 - [`ivy-os-brand-sheet.jpg`](ivy-os-brand-sheet.jpg) — prancha oficial de identidade visual (logo, tipografia, mascote, badges e paleta).
+- [`ivy-os-wallpaper.jpg`](ivy-os-wallpaper.jpg) — wallpaper oficial do Ivy OS (2000×1125, mascote robin com bandana verde e logotipo sobre fundo escuro).
