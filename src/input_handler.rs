@@ -1,0 +1,1139 @@
+//! Entrada: teclado (atalhos estilo macOS), pointer/trackpad e gestos.
+//!
+//! Atalhos principais (Cmd = Super_L nos teclados Apple):
+//! - Cmd+←/→ e Ctrl+←/→: troca de Space (Spaces do macOS)
+//! - Cmd+Shift+←/→: move o app focado para o Space vizinho
+//! - Cmd+Tab / Cmd+Shift+Tab: troca de app no Space atual
+//! - Cmd+Space: launcher (Spotlight) · Cmd+Return: terminal
+//! - Cmd+Q: fecha o app · Cmd+M: minimiza · F3 / Ctrl+↑ / Cmd+↑: Mission Control
+//! - Swipe 3 dedos ←/→: troca de Space · swipe 4 dedos ↑: Mission Control
+//! - Barra superior (layer Top) tem autohide: só aparece com o mouse no topo
+
+use tracing::{debug, info, warn};
+
+use smithay::{
+    backend::input::{
+        AbsolutePositionEvent, Axis, AxisSource, Event, GesturePinchUpdateEvent,
+        GestureBeginEvent, GestureEndEvent, GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState, KeyboardKeyEvent,
+        PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    },
+    desktop::{layer_map_for_output, WindowSurfaceType},
+    input::{
+        keyboard::{keysyms as xkb, FilterResult, Keycode, Keysym, ModifiersState},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
+    },
+    backend::session::Session as _,
+    output::Output,
+    reexports::wayland_server::protocol::{wl_pointer, wl_surface::WlSurface},
+    utils::{Logical, Point, Serial, SERIAL_COUNTER as SCOUNTER},
+    wayland::{
+        compositor::with_states,
+        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
+        pointer_constraints::{
+            with_pointer_constraint, PointerConstraint,
+        },
+        shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer, LayerSurfaceCachedState},
+    },
+};
+
+use crate::{
+    config::spawn_shell,
+    shell::{GestureState, Transition},
+    state::Backend,
+    IvyState,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyAction {
+    None,
+    Quit,
+    SwitchSpace(i32),
+    CycleApp(i32),
+    MoveAppToSpace(i32),
+    CloseFocused,
+    MinimizeFocused,
+    LaunchTerminal,
+    LaunchLauncher,
+    LaunchAppCenter,
+    ToggleOverview,
+    CloseOverview,
+    InjectCtrlShortcut {
+        keycode: Keycode,
+        extra_shift_in_terminal: bool,
+    },
+    VtSwitch(u32),
+    Run(String),
+    ShowInstalledAppsOverview,
+}
+
+fn is_media_key(raw: u32) -> Option<KeyAction> {
+    // Códigos XF86 (xkbcommon raw) — Fn+F1/F2 (brilho) e Fn+F10..F12 (áudio)
+    // do MacBook chegam aqui como XF86MonBrightness*/XF86Audio*.
+    // Volume tem fallback pactl p/ funcionar também sem PipeWire/wpctl.
+    let action = match raw {
+        // F3 (Mission Control) sem Fn chega como XF86LaunchA.
+        x if x == xkb::KEY_XF86LaunchA => KeyAction::ToggleOverview,
+        // F4 (Application Center / Launchpad) sem Fn chega como XF86LaunchB.
+        x if x == xkb::KEY_XF86LaunchB
+            || (xkb::KEY_XF86Launch1..=xkb::KEY_XF86Launch4).contains(&x) =>
+        {
+            KeyAction::LaunchAppCenter
+        }
+        x if x == xkb::KEY_XF86MonBrightnessUp => KeyAction::Run("brightnessctl set 5%+".into()),
+        x if x == xkb::KEY_XF86MonBrightnessDown => KeyAction::Run("brightnessctl set 5%-".into()),
+        x if x == xkb::KEY_XF86AudioRaiseVolume => KeyAction::Run(
+            "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%".into(),
+        ),
+        x if x == xkb::KEY_XF86AudioLowerVolume => KeyAction::Run(
+            "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%".into(),
+        ),
+        x if x == xkb::KEY_XF86AudioMute => KeyAction::Run(
+            "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ toggle".into(),
+        ),
+        x if x == xkb::KEY_XF86AudioPlay => KeyAction::Run("playerctl play-pause 2>/dev/null || true".into()),
+        x if x == xkb::KEY_XF86AudioNext => KeyAction::Run("playerctl next 2>/dev/null || true".into()),
+        x if x == xkb::KEY_XF86AudioPrev => KeyAction::Run("playerctl previous 2>/dev/null || true".into()),
+        x if x == xkb::KEY_XF86AudioStop => KeyAction::Run("playerctl stop 2>/dev/null || true".into()),
+        _ => return None,
+    };
+    Some(action)
+}
+
+fn match_macos_edit_shortcut(
+    modifiers: ModifiersState,
+    keysym: Keysym,
+    keycode: Keycode,
+) -> Option<KeyAction> {
+    if !modifiers.logo || modifiers.ctrl || modifiers.alt {
+        return None;
+    }
+    let extra_shift_in_terminal = match keysym {
+        Keysym::c | Keysym::C | Keysym::v | Keysym::V => true,
+        Keysym::x | Keysym::X | Keysym::z | Keysym::Z | Keysym::a | Keysym::A => false,
+        _ => return None,
+    };
+    Some(KeyAction::InjectCtrlShortcut {
+        keycode,
+        extra_shift_in_terminal,
+    })
+}
+
+fn match_macos_app_shortcut(
+    modifiers: ModifiersState,
+    keysym: Keysym,
+    keycode: Keycode,
+) -> Option<KeyAction> {
+    if let Some(edit) = match_macos_edit_shortcut(modifiers, keysym, keycode) {
+        return Some(edit);
+    }
+    if !modifiers.logo || modifiers.ctrl || modifiers.alt {
+        return None;
+    }
+    let extra_shift_in_terminal = match keysym {
+        Keysym::n | Keysym::N => true,
+        Keysym::f
+        | Keysym::F
+        | Keysym::s
+        | Keysym::S
+        | Keysym::t
+        | Keysym::T
+        | Keysym::w
+        | Keysym::W
+        | Keysym::r
+        | Keysym::R
+        | Keysym::l
+        | Keysym::L
+        | Keysym::p
+        | Keysym::P => false,
+        _ => return None,
+    };
+    Some(KeyAction::InjectCtrlShortcut {
+        keycode,
+        extra_shift_in_terminal,
+    })
+}
+
+fn process_keyboard_shortcut(
+    modifiers: ModifiersState,
+    keysym: Keysym,
+    keycode: Keycode,
+    close_on_cmd_w: bool,
+    macos_shortcuts: bool,
+) -> Option<KeyAction> {
+    let raw = keysym.raw();
+    if let Some(action) = is_media_key(raw) {
+        return Some(action);
+    }
+    if (xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&raw) {
+        return Some(KeyAction::VtSwitch((raw - xkb::KEY_XF86Switch_VT_1 + 1) as u32));
+    }
+
+    let logo = modifiers.logo;
+    let ctrl = modifiers.ctrl;
+    let shift = modifiers.shift;
+    let alt = modifiers.alt;
+
+    // Sair do compositor: Ctrl+Alt+Backspace (padrão anvil/sway) ou Cmd+Opt+Esc.
+    if (ctrl && alt && keysym == Keysym::BackSpace) || (logo && alt && keysym == Keysym::Escape) {
+        return Some(KeyAction::Quit);
+    }
+
+    if logo && ctrl && keysym == Keysym::Escape {
+        return Some(KeyAction::Quit);
+    }
+
+    // Mission Control / fechar overview.
+    if keysym == Keysym::F3 || (ctrl && keysym == Keysym::Up) || (logo && keysym == Keysym::Up) {
+        return Some(KeyAction::ToggleOverview);
+    }
+    if logo && keysym == Keysym::Down {
+        return Some(KeyAction::CloseOverview);
+    }
+
+    // Spaces: Cmd+←/→ (pedido) e Ctrl+←/→ (padrão macOS). Shift move o app.
+    if !shift && keysym == Keysym::Left && (logo || ctrl) {
+        return Some(KeyAction::SwitchSpace(-1));
+    }
+    if !shift && keysym == Keysym::Right && (logo || ctrl) {
+        return Some(KeyAction::SwitchSpace(1));
+    }
+    if shift && logo && keysym == Keysym::Left {
+        return Some(KeyAction::MoveAppToSpace(-1));
+    }
+    if shift && logo && keysym == Keysym::Right {
+        return Some(KeyAction::MoveAppToSpace(1));
+    }
+
+    if logo && keysym == Keysym::Tab {
+        return Some(KeyAction::CycleApp(if shift { -1 } else { 1 }));
+    }
+    if logo && keysym == Keysym::ISO_Left_Tab {
+        return Some(KeyAction::CycleApp(-1));
+    }
+
+    if logo && keysym == Keysym::space {
+        return Some(KeyAction::LaunchLauncher);
+    }
+    if logo && keysym == Keysym::Return {
+        return Some(KeyAction::LaunchTerminal);
+    }
+    if logo && keysym == Keysym::q {
+        return Some(KeyAction::CloseFocused);
+    }
+    if logo && keysym == Keysym::w && close_on_cmd_w {
+        return Some(KeyAction::CloseFocused);
+    }
+    if logo && keysym == Keysym::m {
+        return Some(KeyAction::MinimizeFocused);
+    }
+    if logo && keysym == Keysym::Down {
+        return Some(KeyAction::ShowInstalledAppsOverview);
+    }
+
+    if macos_shortcuts {
+        if let Some(action) = match_macos_app_shortcut(modifiers, keysym, keycode) {
+            return Some(action);
+        }
+    }
+
+    None
+}
+
+impl<BackendData: Backend> IvyState<BackendData> {
+    fn process_common_key_action(&mut self, action: KeyAction) {
+        match action {
+            KeyAction::None => {}
+            KeyAction::Quit => {
+                info!("saindo do Ivy (atalho)");
+                self.running.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            KeyAction::SwitchSpace(dir) => self.switch_space_relative(dir),
+            KeyAction::CycleApp(dir) => self.cycle_app(dir),
+            KeyAction::MoveAppToSpace(dir) => self.move_focused_to_space_relative(dir),
+            KeyAction::CloseFocused => self.close_focused(),
+            KeyAction::MinimizeFocused => self.minimize_focused(),
+            KeyAction::LaunchTerminal => {
+                let cmd = self.config.apps.terminal.clone();
+                spawn_shell(&cmd);
+            }
+            KeyAction::LaunchLauncher => {
+                let cmd = self.config.apps.launcher.clone();
+                spawn_shell(&cmd);
+            }
+            KeyAction::LaunchAppCenter => {
+                let cmd = self.config.apps.app_center.clone();
+                spawn_shell(&cmd);
+            }
+            KeyAction::ToggleOverview => self.toggle_overview(),
+            KeyAction::CloseOverview => self.set_overview(false, false),
+            KeyAction::ShowInstalledAppsOverview => self.show_installed_apps_overview(),
+            KeyAction::InjectCtrlShortcut {
+                keycode,
+                extra_shift_in_terminal,
+            } => self.inject_ctrl_keycode(keycode, extra_shift_in_terminal, false),
+            KeyAction::Run(cmd) => spawn_shell(&cmd),
+            KeyAction::VtSwitch(_) => {
+                warn!("VtSwitch nao suportado neste backend");
+            }
+        }
+    }
+
+    fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
+        let keycode = evt.key_code();
+        let state = evt.state();
+        debug!(?keycode, ?state, "key");
+        let serial = SCOUNTER.next_serial();
+        let time = Event::time_msec(&evt);
+        self.update_physical_modifier(keycode, state == KeyState::Pressed);
+        let macos_shortcuts = self.config.behavior.macos_shortcuts;
+        let mut suppressed_keys = self.suppressed_keys.clone();
+        let keyboard = self.seat.get_keyboard().unwrap();
+
+        // Layer exclusiva no topo (ex.: fuzzel, ivy-launchpad, ivy-network-menu) recebe tudo primeiro,
+        // exceto atalhos básicos de edição com Cmd (C/V/X/Z/A) quando macos_shortcuts está ativo.
+        for layer in self.layer_shell_state.layer_surfaces().rev() {
+            let data = with_states(layer.wl_surface(), |states| {
+                *states.cached_state.get::<LayerSurfaceCachedState>().current()
+            });
+            if data.keyboard_interactivity == KeyboardInteractivity::Exclusive
+                && (data.layer == WlrLayer::Top || data.layer == WlrLayer::Overlay)
+            {
+                let surface = self.space.outputs().find_map(|o| {
+                    let map = layer_map_for_output(o);
+                    let cloned = map.layers().find(|l| l.layer_surface() == &layer).cloned();
+                    cloned
+                });
+                if let Some(surface) = surface {
+                    keyboard.set_focus(self, Some(surface.wl_surface().clone()), serial);
+                    let action = keyboard
+                        .input(self, keycode, state, serial, time, |_, modifiers, handle| {
+                            if state == KeyState::Pressed {
+                                if macos_shortcuts {
+                                    let keysym = handle.modified_sym();
+                                    if let Some(act) =
+                                        match_macos_edit_shortcut(*modifiers, keysym, keycode)
+                                    {
+                                        suppressed_keys.push(keycode);
+                                        return FilterResult::Intercept(act);
+                                    }
+                                }
+                                FilterResult::Forward
+                            } else if suppressed_keys.contains(&keycode) {
+                                suppressed_keys.retain(|k| *k != keycode);
+                                FilterResult::Intercept(KeyAction::None)
+                            } else {
+                                FilterResult::Forward
+                            }
+                        })
+                        .unwrap_or(KeyAction::None);
+                    self.suppressed_keys = suppressed_keys;
+                    return action;
+                };
+            }
+        }
+
+        let inhibited = self
+            .surface_under(self.pointer.current_location())
+            .and_then(|(surface, _)| {
+                self.seat.keyboard_shortcuts_inhibitor_for_surface(&surface)
+            })
+            .map(|inhibitor| inhibitor.is_active())
+            .unwrap_or(false);
+
+        let close_on_cmd_w = self.config.behavior.close_on_cmd_w;
+        let action = keyboard
+            .input(self, keycode, state, serial, time, |_, modifiers, handle| {
+                let keysym = handle.modified_sym();
+
+                if let KeyState::Pressed = state {
+                    if !inhibited {
+                        let action = process_keyboard_shortcut(
+                            *modifiers,
+                            keysym,
+                            keycode,
+                            close_on_cmd_w,
+                            macos_shortcuts,
+                        );
+
+                        if action.is_some() {
+                            suppressed_keys.push(keycode);
+                        }
+
+                        action
+                            .map(FilterResult::Intercept)
+                            .unwrap_or(FilterResult::Forward)
+                    } else {
+                        FilterResult::Forward
+                    }
+                } else {
+                    let suppressed = suppressed_keys.contains(&keycode);
+                    if suppressed {
+                        suppressed_keys.retain(|k| *k != keycode);
+                        FilterResult::Intercept(KeyAction::None)
+                    } else {
+                        FilterResult::Forward
+                    }
+                }
+            })
+            .unwrap_or(KeyAction::None);
+
+        self.suppressed_keys = suppressed_keys;
+        action
+    }
+
+    fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
+        let serial = SCOUNTER.next_serial();
+        let button = evt.button_code();
+        let state = wl_pointer::ButtonState::from(evt.state());
+
+        if wl_pointer::ButtonState::Pressed == state {
+            // Clique no Mission Control: seleciona o app da célula e sai.
+            if self.show_window_preview {
+                if let Some(window) = self.window_under_preview(self.pointer.current_location()) {
+                    self.set_overview(false, false);
+                    self.activate_window(window);
+                } else {
+                    self.set_overview(false, false);
+                }
+                return;
+            }
+            self.update_keyboard_focus(self.pointer.current_location(), serial);
+        };
+        let pointer = self.pointer.clone();
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state: state.try_into().unwrap(),
+                serial,
+                time: evt.time_msec(),
+            },
+        );
+        pointer.frame(self);
+    }
+
+    /// Janela cuja célula do preview contém o ponto (Mission Control).
+    fn window_under_preview(&self, pos: Point<f64, Logical>) -> Option<smithay::desktop::Window> {
+        let output = self.space.outputs().next()?;
+        let geo = self.space.output_geometry(output)?;
+        let windows: Vec<_> = self.space.elements_for_output(output).collect();
+        if windows.is_empty() {
+            return None;
+        }
+        let local = pos - geo.loc.to_f64();
+        let padding = 10i32;
+        let per_row = usize::min(windows.len(), 4);
+        let rows = f64::ceil(windows.len() as f64 / per_row as f64) as i32;
+        let cell_w = (geo.size.w / per_row as i32) - padding * 2;
+        let cell_h = (geo.size.h / rows.max(1)) - padding * 2;
+        if cell_w <= 0 || cell_h <= 0 {
+            return None;
+        }
+        let col = (((local.x as i32 - padding).max(0)) / (cell_w + padding)).max(0) as usize;
+        let row = (((local.y as i32 - padding).max(0)) / (cell_h + padding)).max(0) as usize;
+        let idx = (row * per_row + col).min(windows.len() - 1);
+        Some(windows[idx].clone())
+    }
+
+    fn update_keyboard_focus(&mut self, location: Point<f64, Logical>, serial: Serial) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        if self.pointer.is_grabbed() {
+            return;
+        }
+        let output = self.space.output_under(location).next().cloned();
+        if let Some(output) = output.as_ref() {
+            let output_geo = self.space.output_geometry(output).unwrap();
+            let layers = layer_map_for_output(output);
+            if let Some(layer) = layers
+                .layer_under(WlrLayer::Overlay, location - output_geo.loc.to_f64())
+                .or_else(|| layers.layer_under(WlrLayer::Top, location - output_geo.loc.to_f64()))
+            {
+                if layer.can_receive_keyboard_focus() {
+                    if let Some((_, _)) = layer.surface_under(
+                        location
+                            - output_geo.loc.to_f64()
+                            - layers.layer_geometry(layer).unwrap().loc.to_f64(),
+                        WindowSurfaceType::ALL,
+                    ) {
+                        keyboard.set_focus(self, Some(layer.wl_surface().clone()), serial);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if let Some((window, _)) = self.space.element_under(location).map(|(w, p)| (w.clone(), p)) {
+            // Clicou numa janela mapeada: foca (ela já é a focada em fullscreen).
+            if let Some(idx) = self.workspace_index_of(&window) {
+                let ws = &mut self.workspaces[idx];
+                if let Some(pos) = ws.windows.iter().position(|w| w.toplevel().map(|t| t.wl_surface()) == window.toplevel().map(|t| t.wl_surface())) {
+                    let w = ws.windows.remove(pos);
+                    ws.windows.push(w);
+                }
+                ws.focused = Some(window.clone());
+            }
+            keyboard.set_focus(
+                self,
+                window.toplevel().map(|t| t.wl_surface().clone()),
+                serial,
+            );
+        }
+    }
+
+    pub fn surface_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let output = self.space.outputs().find(|o| {
+            let geometry = self.space.output_geometry(o).unwrap();
+            geometry.contains(pos.to_i32_round())
+        })?;
+        let output_geo = self.space.output_geometry(output).unwrap();
+        let layers = layer_map_for_output(output);
+
+        let mut under = None;
+        if let Some(focus) = layers
+            .layer_under(WlrLayer::Overlay, pos - output_geo.loc.to_f64())
+            .or_else(|| layers.layer_under(WlrLayer::Top, pos - output_geo.loc.to_f64()))
+            .and_then(|layer| {
+                let layer_loc = layers.layer_geometry(layer).unwrap().loc;
+                layer
+                    .surface_under(
+                        pos - output_geo.loc.to_f64() - layer_loc.to_f64(),
+                        WindowSurfaceType::ALL,
+                    )
+                    .map(|(surface, loc)| (surface, loc + layer_loc + output_geo.loc))
+            })
+        {
+            under = Some(focus);
+        } else if let Some(focus) = self.space.element_under(pos).and_then(|(window, loc)| {
+            window
+                .surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
+                .map(|(surface, surf_loc)| (surface, surf_loc + loc))
+        }) {
+            under = Some(focus);
+        } else if let Some(focus) = layers
+            .layer_under(WlrLayer::Bottom, pos - output_geo.loc.to_f64())
+            .or_else(|| layers.layer_under(WlrLayer::Background, pos - output_geo.loc.to_f64()))
+            .and_then(|layer| {
+                let layer_loc = layers.layer_geometry(layer).unwrap().loc;
+                layer
+                    .surface_under(
+                        pos - output_geo.loc.to_f64() - layer_loc.to_f64(),
+                        WindowSurfaceType::ALL,
+                    )
+                    .map(|(surface, loc)| (surface, loc + layer_loc + output_geo.loc))
+            })
+        {
+            under = Some(focus)
+        };
+        under.map(|(s, l)| (s, l.to_f64()))
+    }
+
+    fn on_pointer_axis<B: InputBackend>(&mut self, evt: B::PointerAxisEvent) {
+        let horizontal_amount = evt
+            .amount(Axis::Horizontal)
+            .unwrap_or_else(|| evt.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.);
+        let vertical_amount = evt
+            .amount(Axis::Vertical)
+            .unwrap_or_else(|| evt.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.);
+        let horizontal_amount_discrete = evt.amount_v120(Axis::Horizontal);
+        let vertical_amount_discrete = evt.amount_v120(Axis::Vertical);
+
+        let mut frame = AxisFrame::new(evt.time_msec()).source(evt.source());
+        if horizontal_amount != 0.0 {
+            frame = frame.relative_direction(Axis::Horizontal, evt.relative_direction(Axis::Horizontal));
+            frame = frame.value(Axis::Horizontal, horizontal_amount);
+            if let Some(discrete) = horizontal_amount_discrete {
+                frame = frame.v120(Axis::Horizontal, discrete as i32);
+            }
+        }
+        if vertical_amount != 0.0 {
+            frame = frame.relative_direction(Axis::Vertical, evt.relative_direction(Axis::Vertical));
+            frame = frame.value(Axis::Vertical, vertical_amount);
+            if let Some(discrete) = vertical_amount_discrete {
+                frame = frame.v120(Axis::Vertical, discrete as i32);
+            }
+        }
+        if evt.source() == AxisSource::Finger {
+            if evt.amount(Axis::Horizontal) == Some(0.0) {
+                frame = frame.stop(Axis::Horizontal);
+            }
+            if evt.amount(Axis::Vertical) == Some(0.0) {
+                frame = frame.stop(Axis::Vertical);
+            }
+        }
+        let pointer = self.pointer.clone();
+        pointer.axis(self, frame);
+        pointer.frame(self);
+    }
+
+    fn on_pointer_move_absolute<B: InputBackend>(
+        &mut self,
+        evt: B::PointerMotionAbsoluteEvent,
+        output: &Output,
+    ) {
+        let output_geo = self.space.output_geometry(output).unwrap();
+        let pos = evt.position_transformed(output_geo.size) + output_geo.loc.to_f64();
+        self.update_menu_bar_visibility_at(pos);
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        let under = self.surface_under(pos);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location: pos,
+                serial,
+                time: evt.time_msec(),
+            },
+        );
+        pointer.frame(self);
+    }
+
+    fn on_pointer_move<B: InputBackend>(&mut self, evt: B::PointerMotionEvent) {
+        let mut pointer_location = self.pointer.current_location();
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        let under = self.surface_under(pointer_location);
+
+        let mut pointer_locked = false;
+        let mut pointer_confined = false;
+        let mut confine_region = None;
+        if let Some((surface, surface_loc)) = under.clone() {
+            with_pointer_constraint(&surface, &pointer, |constraint| match constraint {
+                Some(constraint) if constraint.is_active() => {
+                    if !constraint.region().map_or(true, |x| {
+                        x.contains((pointer_location - surface_loc).to_i32_round())
+                    }) {
+                        return;
+                    }
+                    match &*constraint {
+                        PointerConstraint::Locked(_locked) => {
+                            pointer_locked = true;
+                        }
+                        PointerConstraint::Confined(confine) => {
+                            pointer_confined = true;
+                            confine_region = confine.region().cloned();
+                        }
+                    }
+                }
+                _ => {}
+            });
+        }
+
+        pointer.relative_motion(
+            self,
+            under.clone(),
+            &RelativeMotionEvent {
+                delta: evt.delta(),
+                delta_unaccel: evt.delta_unaccel(),
+                utime: evt.time(),
+            },
+        );
+
+        if pointer_locked {
+            pointer.frame(self);
+            return;
+        }
+
+        pointer_location += evt.delta();
+        pointer_location = self.clamp_coords(pointer_location);
+        self.update_menu_bar_visibility_at(pointer_location);
+        let new_under = self.surface_under(pointer_location);
+
+        if pointer_confined {
+            if let Some((surface, _surface_loc)) = &under {
+                if new_under.as_ref().map(|(u, _)| u) != Some(surface) {
+                    pointer.frame(self);
+                    return;
+                }
+                if let Some(region) = confine_region {
+                    if !region.contains((pointer_location - *_surface_loc).to_i32_round()) {
+                        pointer.frame(self);
+                        return;
+                    }
+                }
+            }
+        }
+
+        pointer.motion(
+            self,
+            new_under.clone(),
+            &MotionEvent {
+                location: pointer_location,
+                serial,
+                time: evt.time_msec(),
+            },
+        );
+        pointer.frame(self);
+
+        if let Some((under_surf, surface_location)) = new_under {
+            with_pointer_constraint(&under_surf, &pointer, |constraint| match constraint {
+                Some(constraint) if !constraint.is_active() => {
+                    let point = (pointer_location - surface_location).to_i32_round();
+                    if constraint.region().map_or(true, |region| region.contains(point)) {
+                        constraint.activate();
+                    }
+                }
+                _ => {}
+            });
+        }
+    }
+
+    fn clamp_coords(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        if self.space.outputs().next().is_none() {
+            return pos;
+        }
+        let (pos_x, pos_y) = pos.into();
+        let max_x = self
+            .space
+            .outputs()
+            .fold(0, |acc, o| acc + self.space.output_geometry(o).unwrap().size.w);
+        let clamped_x = pos_x.clamp(0.0, max_x as f64);
+        let max_y = self
+            .space
+            .outputs()
+            .find(|o| {
+                let geo = self.space.output_geometry(o).unwrap();
+                geo.contains((clamped_x as i32, 0))
+            })
+            .map(|o| self.space.output_geometry(o).unwrap().size.h);
+
+        if let Some(max_y) = max_y {
+            let clamped_y = pos_y.clamp(0.0, max_y as f64);
+            (clamped_x, clamped_y).into()
+        } else {
+            (clamped_x, pos_y).into()
+        }
+    }
+
+    pub fn release_all_keys(&mut self) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        for keycode in keyboard.pressed_keys() {
+            keyboard.input(
+                self,
+                keycode,
+                KeyState::Released,
+                SCOUNTER.next_serial(),
+                0,
+                |_, _, _| FilterResult::Forward::<bool>,
+            );
+        }
+    }
+
+    // ---- Gestos de trackpad (sistema) ----
+
+    fn on_gesture_swipe_begin<B: InputBackend>(&mut self, evt: B::GestureSwipeBeginEvent) {
+        let fingers = evt.fingers();
+        let needed = self.config.spaces.gesture_fingers.max(2);
+        if fingers >= needed {
+            tracing::info!("gesture begin: {} fingers (needed {}) - consumed mode", fingers, needed);
+            self.gesture = Some(GestureState {
+                fingers,
+                dx: 0.0,
+                dy: 0.0,
+                target: None,
+                dir: 0,
+                consumed: true,
+            });
+            return;
+        }
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_swipe_begin(
+            self,
+            &smithay::input::pointer::GestureSwipeBeginEvent {
+                serial,
+                time: evt.time_msec(),
+                fingers,
+            },
+        );
+    }
+
+    fn gesture_progress(&self, dx: f64) -> f64 {
+        let width = self
+            .output_geometry_first()
+            .map(|g| g.size.w as f64)
+            .unwrap_or(1280.0);
+        (dx.abs() / (width * 0.35)).clamp(0.0, 1.0)
+    }
+
+    fn on_gesture_swipe_update<B: InputBackend>(&mut self, evt: B::GestureSwipeUpdateEvent) {
+        if self.gesture.as_ref().is_some_and(|g| g.consumed) {
+            let delta = evt.delta();
+            let mut gesture = self.gesture.take().unwrap();
+            gesture.dx += delta.x;
+            gesture.dy += delta.y;
+
+            tracing::debug!("gesture update: dx={}, dy={}, target={:?}, consumed={}", gesture.dx, gesture.dy, gesture.target, gesture.consumed);
+
+            // Vertical dominante com 4 dedos não cria transição horizontal.
+            let horizontal = gesture.dx.abs() >= gesture.dy.abs();
+            if gesture.target.is_none() && horizontal && gesture.dx.abs() > 10.0 {
+                let dir = if gesture.dx < 0.0 { 1 } else { -1 };
+                let target = self.active_workspace as i32 + dir;
+                if target >= 0 {
+                    let target = target as usize;
+                    self.ensure_workspace(target);
+                    tracing::info!("gesture: setting target workspace {}", target);
+                    gesture.dir = dir;
+                    gesture.target = Some(target);
+                    let from = self.focused_window();
+                    let to = self.focused_window_in(target);
+                    self.transition = Some(Transition {
+                        from,
+                        to,
+                        dir,
+                        start: std::time::Instant::now(),
+                        duration_ms: 10_000,
+                        from_progress: 0.0,
+                        to_progress: 0.0,
+                    });
+                }
+            }
+
+            if gesture.target.is_some() && horizontal {
+                let p = self.gesture_progress(gesture.dx);
+                if let Some(tr) = &mut self.transition {
+                    tr.from_progress = p;
+                    tr.to_progress = p;
+                    tr.start = std::time::Instant::now();
+                }
+                self.gesture = Some(gesture);
+                self.update_transition();
+                return;
+            }
+
+            self.gesture = Some(gesture);
+            return;
+        }
+
+        let pointer = self.pointer.clone();
+        pointer.gesture_swipe_update(
+            self,
+            &smithay::input::pointer::GestureSwipeUpdateEvent {
+                time: evt.time_msec(),
+                delta: evt.delta(),
+            },
+        );
+    }
+
+    fn on_gesture_swipe_end<B: InputBackend>(&mut self, evt: B::GestureSwipeEndEvent) {
+        if self.gesture.as_ref().is_some_and(|g| g.consumed) {
+            let gesture = self.gesture.take().unwrap();
+            let threshold = self.config.spaces.gesture_threshold;
+            let vertical = gesture.dy.abs() > gesture.dx.abs();
+
+            // Distinction: 3 fingers = open apps overview with grid, 4+ fingers = installed apps list
+            if vertical && gesture.fingers >= 3 && gesture.dy.abs() >= threshold {
+                if gesture.fingers >= 4 || gesture.dy.abs() >= threshold * 1.5 {
+                    // 4+ fingers or high threshold: installed apps list
+                    self.set_installed_apps_overview(true);
+                } else {
+                    // 3 fingers: open apps overview (Mission Control) with grid layout
+                    self.set_overview(true, true);
+                }
+                return;
+            }
+
+            tracing::info!("gesture end: target={:?}, dx={}, committed={:?}", gesture.target, gesture.dx,
+                gesture.dx.abs() >= threshold && (gesture.dx < 0.0) == (gesture.dir > 0));
+
+            if let (Some(target), tr) = (gesture.target, self.transition.clone()) {
+                let committed =
+                    gesture.dx.abs() >= threshold && (gesture.dx < 0.0) == (gesture.dir > 0);
+                let p = self.gesture_progress(gesture.dx);
+                if committed {
+                    tracing::info!("gesture: committing to workspace {}", target);
+                    self.active_workspace = target;
+                    if let Some(mut tr) = tr {
+                        let base = self.config.spaces.animation_ms.max(1) as f64;
+                        tr.from_progress = p;
+                        tr.to_progress = 1.0;
+                        tr.start = std::time::Instant::now();
+                        tr.duration_ms = ((1.0 - p) * base).max(1.0) as u64;
+                        self.transition = Some(tr);
+                    }
+                    let focused = self.focused_window();
+                    // foco de teclado vai para o destino já; a animação só desliza.
+                    let serial = SCOUNTER.next_serial();
+                    let keyboard = self.seat.get_keyboard().unwrap();
+                    keyboard.set_focus(
+                        self,
+                        focused.and_then(|w| w.toplevel().map(|t| t.wl_surface().clone())),
+                        serial,
+                    );
+                    self.update_transition();
+                    self.sync_close_button_watchers();
+                } else if let Some(mut tr) = tr {
+                    // Cancela: desliza de volta.
+                    let base = self.config.spaces.animation_ms.max(1) as f64;
+                    tr.from_progress = p;
+                    tr.to_progress = 0.0;
+                    tr.start = std::time::Instant::now();
+                    tr.duration_ms = (p * base).max(1.0) as u64;
+                    self.transition = Some(tr);
+                    self.update_transition();
+                }
+            }
+            return;
+        }
+
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_swipe_end(
+            self,
+            &smithay::input::pointer::GestureSwipeEndEvent {
+                serial,
+                time: evt.time_msec(),
+                cancelled: evt.cancelled(),
+            },
+        );
+    }
+
+    fn on_gesture_pinch_begin<B: InputBackend>(&mut self, evt: B::GesturePinchBeginEvent) {
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_pinch_begin(
+            self,
+            &smithay::input::pointer::GesturePinchBeginEvent {
+                serial,
+                time: evt.time_msec(),
+                fingers: evt.fingers(),
+            },
+        );
+    }
+
+    fn on_gesture_pinch_update<B: InputBackend>(&mut self, evt: B::GesturePinchUpdateEvent) {
+        let pointer = self.pointer.clone();
+        pointer.gesture_pinch_update(
+            self,
+            &smithay::input::pointer::GesturePinchUpdateEvent {
+                time: evt.time_msec(),
+                delta: evt.delta(),
+                scale: evt.scale(),
+                rotation: evt.rotation(),
+            },
+        );
+    }
+
+    fn on_gesture_pinch_end<B: InputBackend>(&mut self, evt: B::GesturePinchEndEvent) {
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_pinch_end(
+            self,
+            &smithay::input::pointer::GesturePinchEndEvent {
+                serial,
+                time: evt.time_msec(),
+                cancelled: evt.cancelled(),
+            },
+        );
+    }
+
+    fn on_gesture_hold_begin<B: InputBackend>(&mut self, evt: B::GestureHoldBeginEvent) {
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_hold_begin(
+            self,
+            &smithay::input::pointer::GestureHoldBeginEvent {
+                serial,
+                time: evt.time_msec(),
+                fingers: evt.fingers(),
+            },
+        );
+    }
+
+    fn on_gesture_hold_end<B: InputBackend>(&mut self, evt: B::GestureHoldEndEvent) {
+        let serial = SCOUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        pointer.gesture_hold_end(
+            self,
+            &smithay::input::pointer::GestureHoldEndEvent {
+                serial,
+                time: evt.time_msec(),
+                cancelled: evt.cancelled(),
+            },
+        );
+    }
+}
+
+// ---- Backend windowed (winit) ----
+
+impl<BackendData: Backend> IvyState<BackendData> {
+    pub fn process_input_event_windowed<B: InputBackend>(&mut self, event: InputEvent<B>, _output_name: &str) {
+        match event {
+            InputEvent::Keyboard { event } => {
+                let action = self.keyboard_key_to_action::<B>(event);
+                self.process_common_key_action(action);
+            }
+            InputEvent::PointerMotionAbsolute { event } => {
+                let output = self.space.outputs().next().unwrap().clone();
+                self.on_pointer_move_absolute::<B>(event, &output);
+            }
+            InputEvent::PointerButton { event } => self.on_pointer_button::<B>(event),
+            InputEvent::PointerAxis { event } => self.on_pointer_axis::<B>(event),
+            _ => {}
+        }
+    }
+}
+
+// ---- Backend TTY/udev (libinput) ----
+
+impl IvyState<crate::udev::UdevData> {
+    pub fn process_input_event<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        match event {
+            InputEvent::Keyboard { event, .. } => match self.keyboard_key_to_action::<B>(event) {
+                KeyAction::VtSwitch(vt) => {
+                    info!(to = vt, "Trying to switch vt");
+                    if let Err(err) = self.backend_data.session.change_vt(vt as i32) {
+                        tracing::error!(vt, "Error switching vt: {}", err);
+                    }
+                }
+                action => self.process_common_key_action(action),
+            },
+            InputEvent::PointerMotion { event, .. } => self.on_pointer_move::<B>(event),
+            InputEvent::PointerMotionAbsolute { event, .. } => {
+                let output = self.space.outputs().next().unwrap().clone();
+                self.on_pointer_move_absolute::<B>(event, &output);
+            }
+            InputEvent::PointerButton { event, .. } => self.on_pointer_button::<B>(event),
+            InputEvent::PointerAxis { event, .. } => self.on_pointer_axis::<B>(event),
+            InputEvent::GestureSwipeBegin { event, .. } => self.on_gesture_swipe_begin::<B>(event),
+            InputEvent::GestureSwipeUpdate { event, .. } => self.on_gesture_swipe_update::<B>(event),
+            InputEvent::GestureSwipeEnd { event, .. } => self.on_gesture_swipe_end::<B>(event),
+            InputEvent::GesturePinchBegin { event, .. } => self.on_gesture_pinch_begin::<B>(event),
+            InputEvent::GesturePinchUpdate { event, .. } => self.on_gesture_pinch_update::<B>(event),
+            InputEvent::GesturePinchEnd { event, .. } => self.on_gesture_pinch_end::<B>(event),
+            InputEvent::GestureHoldBegin { event, .. } => self.on_gesture_hold_begin::<B>(event),
+            InputEvent::GestureHoldEnd { event, .. } => self.on_gesture_hold_end::<B>(event),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mods(logo: bool, ctrl: bool, shift: bool, alt: bool) -> ModifiersState {
+        ModifiersState {
+            logo,
+            ctrl,
+            shift,
+            alt,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn macos_edit_and_app_shortcuts() {
+        let cmd = mods(true, false, false, false);
+        let cmd_shift = mods(true, false, true, false);
+
+        for (sym, code, expect_term_shift) in [
+            (Keysym::c, 46 + 8, true),
+            (Keysym::v, 47 + 8, true),
+            (Keysym::x, 45 + 8, false),
+            (Keysym::z, 44 + 8, false),
+            (Keysym::a, 30 + 8, false),
+            (Keysym::f, 33 + 8, false),
+            (Keysym::s, 31 + 8, false),
+            (Keysym::t, 20 + 8, false),
+            (Keysym::w, 17 + 8, false),
+            (Keysym::r, 19 + 8, false),
+            (Keysym::l, 38 + 8, false),
+            (Keysym::n, 49 + 8, true),
+            (Keysym::p, 25 + 8, false),
+        ] {
+            let kc = Keycode::new(code);
+            assert_eq!(
+                process_keyboard_shortcut(cmd, sym, kc, false, true),
+                Some(KeyAction::InjectCtrlShortcut {
+                    keycode: kc,
+                    extra_shift_in_terminal: expect_term_shift,
+                })
+            );
+        }
+
+        // Cmd+Shift+Z and Cmd+Shift+T (uppercase keysyms).
+        assert_eq!(
+            process_keyboard_shortcut(cmd_shift, Keysym::Z, Keycode::new(44 + 8), false, true),
+            Some(KeyAction::InjectCtrlShortcut {
+                keycode: Keycode::new(44 + 8),
+                extra_shift_in_terminal: false,
+            })
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd_shift, Keysym::T, Keycode::new(20 + 8), false, true),
+            Some(KeyAction::InjectCtrlShortcut {
+                keycode: Keycode::new(20 + 8),
+                extra_shift_in_terminal: false,
+            })
+        );
+
+        // close_on_cmd_w = true keeps CloseFocused for Cmd+W.
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::w, Keycode::new(17 + 8), true, true),
+            Some(KeyAction::CloseFocused)
+        );
+    }
+
+    #[test]
+    fn macos_shortcuts_disabled_and_native_passthrough() {
+        let cmd = mods(true, false, false, false);
+        let ctrl = mods(false, true, false, false);
+        let cmd_ctrl = mods(true, true, false, false);
+        let cmd_alt = mods(true, false, false, true);
+
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::c, Keycode::new(46 + 8), false, false),
+            None
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::v, Keycode::new(47 + 8), false, false),
+            None
+        );
+        assert_eq!(
+            process_keyboard_shortcut(ctrl, Keysym::c, Keycode::new(46 + 8), false, true),
+            None
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd_ctrl, Keysym::c, Keycode::new(46 + 8), false, true),
+            None
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd_alt, Keysym::c, Keycode::new(46 + 8), false, true),
+            None
+        );
+    }
+
+    #[test]
+    fn system_shortcuts_preserved() {
+        let cmd = mods(true, false, false, false);
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::q, Keycode::new(16 + 8), false, true),
+            Some(KeyAction::CloseFocused)
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::m, Keycode::new(50 + 8), false, true),
+            Some(KeyAction::MinimizeFocused)
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::space, Keycode::new(57 + 8), false, true),
+            Some(KeyAction::LaunchLauncher)
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::Tab, Keycode::new(15 + 8), false, true),
+            Some(KeyAction::CycleApp(1))
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::Left, Keycode::new(105 + 8), false, true),
+            Some(KeyAction::SwitchSpace(-1))
+        );
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::Right, Keycode::new(106 + 8), false, true),
+            Some(KeyAction::SwitchSpace(1))
+        );
+    }
+}

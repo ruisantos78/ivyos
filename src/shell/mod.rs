@@ -1,0 +1,1172 @@
+//! Window manager estilo macOS: **Spaces fullscreen**.
+//!
+//! Modelo de dados:
+//! - `workspaces`: lista de Spaces (desktops virtuais macOS). Cada Space tem
+//!   uma pilha de janelas; a última é a focada (MRU, p/ Cmd+Tab alternar).
+//! - Só a janela focada do Space ativo fica mapeada no `Space` do Smithay
+//!   (fullscreen, em (0,0) do output). Durante a animação de troca de Space,
+//!   a janela de origem e a de destino ficam mapeadas, deslizando juntas.
+//! - Space vazio é removido (como no macOS), exceto o ativo e o mínimo de 1.
+
+mod xdg;
+
+use std::{cell::RefCell, time::Instant};
+
+use smithay::{
+    backend::renderer::utils::on_commit_buffer_handler,
+    desktop::{
+        layer_map_for_output, LayerSurface, PopupKind, PopupManager, Space, Window,
+        WindowSurfaceType,
+    },
+    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
+    output::Output,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{
+            protocol::{wl_buffer::WlBuffer, wl_output, wl_surface::WlSurface},
+            Client,
+        },
+    },
+    utils::{IsAlive, Logical, Point, Rectangle, Size, SERIAL_COUNTER},
+    wayland::{
+        buffer::BufferHandler,
+        compositor::{
+            get_parent, is_sync_subsurface, with_states, with_surface_tree_upward,
+            CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+            TraversalAction,
+        },
+        shell::{
+            wlr_layer::{
+                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
+                WlrLayerShellState,
+            },
+            xdg::{PopupSurface, XdgToplevelSurfaceData},
+        },
+    },
+};
+use tracing::{debug, trace};
+
+use crate::{
+    state::{Backend, IvyState},
+    ClientState,
+};
+
+#[derive(Debug, Default, Clone)]
+pub struct Workspace {
+    /// Pilha de janelas em ordem MRU (a última é a mais recente).
+    pub windows: Vec<Window>,
+    /// Janela focada deste Space. `None` = desktop vazio/minimizado
+    /// (nenhum app em foco, mesmo havendo apps abertos).
+    pub focused: Option<Window>,
+}
+
+/// Animação de troca de Space (deslize horizontal).
+#[derive(Debug, Clone)]
+pub struct Transition {
+    pub from: Option<Window>,
+    pub to: Option<Window>,
+    /// +1 = próximo Space (destino entra da direita), -1 = anterior.
+    pub dir: i32,
+    pub start: Instant,
+    pub duration_ms: u64,
+    /// Progresso inicial/final da interpolação (gestos usam valores parciais).
+    pub from_progress: f64,
+    pub to_progress: f64,
+}
+
+impl Transition {
+    pub fn progress_at(&self, now: Instant) -> f64 {
+        if self.duration_ms == 0 {
+            return self.to_progress;
+        }
+        let t = (now.duration_since(self.start).as_millis() as f64 / self.duration_ms as f64).clamp(0.0, 1.0);
+        // ease-out cubic
+        let eased = 1.0 - (1.0 - t).powi(3);
+        self.from_progress + (self.to_progress - self.from_progress) * eased
+    }
+    pub fn finished(&self, now: Instant) -> bool {
+        self.duration_ms == 0 || now.duration_since(self.start).as_millis() >= self.duration_ms as u128
+    }
+}
+
+/// Estado de um swipe de trackpad em andamento (3/4 dedos).
+#[derive(Debug, Clone)]
+pub struct GestureState {
+    pub fingers: u32,
+    pub dx: f64,
+    pub dy: f64,
+    /// Space de destino previsto (peek), se o gesto for horizontal.
+    pub target: Option<usize>,
+    pub dir: i32,
+    pub consumed: bool,
+}
+
+fn same_window(a: &Window, b: &Window) -> bool {
+    a.toplevel()
+        .map(|t| t.wl_surface())
+        .zip(b.toplevel().map(|t| t.wl_surface()))
+        .is_some_and(|(x, y)| x == y)
+}
+
+#[derive(Default)]
+pub struct SurfaceData {
+    pub geometry: Option<Rectangle<i32, Logical>>,
+}
+
+impl<BackendData: Backend> BufferHandler for IvyState<BackendData> {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        &client.get_data::<ClientState>().unwrap().compositor_state
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        self.backend_data.early_import(surface);
+
+        if !is_sync_subsurface(surface) {
+            let mut root = surface.clone();
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            if let Some(window) = self.window_for_surface(&root) {
+                window.on_commit();
+
+                if &root == surface {
+                    let buffer_offset = with_states(surface, |states| {
+                        states
+                            .cached_state
+                            .get::<SurfaceAttributes>()
+                            .current()
+                            .buffer_delta
+                            .take()
+                    });
+
+                    // Só reposiciona se estiver mapeada (focada/em transição).
+                    if let Some(buffer_offset) = buffer_offset {
+                        if let Some(current_loc) = self.space.element_location(&window) {
+                            self.space.map_element(window, current_loc + buffer_offset, false);
+                        }
+                    }
+                }
+            }
+        }
+        self.popups.commit(surface);
+
+        if matches!(&self.cursor_status, CursorImageStatus::Surface(cursor_surface) if cursor_surface == surface)
+        {
+            with_states(surface, |states| {
+                let cursor_image_attributes = states.data_map.get::<CursorImageSurfaceData>();
+
+                if let Some(mut cursor_image_attributes) =
+                    cursor_image_attributes.map(|attrs| attrs.lock().unwrap())
+                {
+                    let buffer_delta = states
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .current()
+                        .buffer_delta
+                        .take();
+                    if let Some(buffer_delta) = buffer_delta {
+                        trace!(hotspot = ?cursor_image_attributes.hotspot, ?buffer_delta, "decrementing cursor hotspot");
+                        cursor_image_attributes.hotspot -= buffer_delta;
+                    }
+                }
+            });
+        }
+
+        if matches!(&self.dnd_icon, Some(icon) if &icon.surface == surface) {
+            let dnd_icon = self.dnd_icon.as_mut().unwrap();
+            with_states(&dnd_icon.surface, |states| {
+                let buffer_delta = states
+                    .cached_state
+                    .get::<SurfaceAttributes>()
+                    .current()
+                    .buffer_delta
+                    .take()
+                    .unwrap_or_default();
+                trace!(offset = ?dnd_icon.offset, ?buffer_delta, "moving dnd offset");
+                dnd_icon.offset += buffer_delta;
+            });
+        }
+
+        let window = self.window_for_surface(surface);
+        let window_cfg = window
+            .as_ref()
+            .map(|w| (self.window_area_for(w).size, self.is_window_fullscreen(w)));
+        let zone_changed = ensure_initial_configure(
+            surface,
+            &self.space,
+            &mut self.popups,
+            window.as_ref(),
+            window_cfg,
+        );
+        if zone_changed && self.transition.is_none() && !self.show_window_preview {
+            self.map_active_focused();
+        }
+        self.sync_close_button_watchers();
+    }
+}
+
+impl<BackendData: Backend> WlrLayerShellHandler for IvyState<BackendData> {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: WlrLayerSurface,
+        wl_output: Option<wl_output::WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        let output = wl_output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .unwrap_or_else(|| self.space.outputs().next().unwrap().clone());
+        {
+            let mut map = layer_map_for_output(&output);
+            map.map_layer(&LayerSurface::new(surface, namespace)).unwrap();
+        }
+        // Barra nova já nasce escondida se o ponteiro estiver longe do topo.
+        let pos = self.pointer.current_location();
+        self.update_menu_bar_visibility_at(pos);
+    }
+
+    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+        self.unconstrain_popup(&popup);
+        if let Err(err) = self.popups.track_popup(PopupKind::Xdg(popup)) {
+            tracing::warn!(?err, "falha ao rastrear popup de layer");
+        }
+    }
+
+    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        if let Some((mut map, layer)) = self.space.outputs().find_map(|o| {
+            let map = layer_map_for_output(o);
+            let layer = map
+                .layers()
+                .find(|&layer| layer.layer_surface() == &surface)
+                .cloned();
+            layer.map(|layer| (map, layer))
+        }) {
+            map.unmap_layer(&layer);
+            map.arrange();
+        }
+        // Se estava escondida pelo autohide, esquece a referência.
+        self.hidden_menu_layers
+            .retain(|(_, l)| l.layer_surface() != &surface);
+        // Devolve o foco de teclado para a janela focada do Space ativo.
+        self.refocus_active_window();
+    }
+}
+
+impl<BackendData: Backend> IvyState<BackendData> {
+    pub fn window_for_surface(&self, surface: &WlSurface) -> Option<Window> {
+        self.workspaces
+            .iter()
+            .flat_map(|ws| ws.windows.iter())
+            .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+            .cloned()
+            .or_else(|| {
+                self.space
+                    .elements()
+                    .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+                    .cloned()
+            })
+    }
+
+    pub fn workspace_index_of(&self, window: &Window) -> Option<usize> {
+        self.workspaces
+            .iter()
+            .position(|ws| ws.windows.iter().any(|w| same_window(w, window)))
+    }
+
+    pub fn focused_window(&self) -> Option<Window> {
+        self.focused_window_in(self.active_workspace)
+    }
+
+    pub fn focused_window_in(&self, idx: usize) -> Option<Window> {
+        let ws = &self.workspaces[idx];
+        ws.focused
+            .clone()
+            .filter(|w| w.alive() && ws.windows.iter().any(|x| same_window(x, w)))
+    }
+
+    pub fn output_geometry_first(&self) -> Option<Rectangle<i32, Logical>> {
+        let output = self.space.outputs().next()?;
+        self.space.output_geometry(output)
+    }
+
+    pub fn output_area(&self) -> Rectangle<i32, Logical> {
+        self.output_geometry_first()
+            .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()))
+    }
+
+    pub fn maximized_area(&self) -> Rectangle<i32, Logical> {
+        let Some(output) = self.space.outputs().next() else {
+            return Rectangle::new((0, 0).into(), (1280, 800).into());
+        };
+        let Some(output_geo) = self.space.output_geometry(output) else {
+            return Rectangle::new((0, 0).into(), (1280, 800).into());
+        };
+        if self.config.behavior.autohide_menu_bar {
+            return output_geo;
+        }
+        let zone = layer_map_for_output(output).non_exclusive_zone();
+        if zone.size.w > 0 && zone.size.h > 0 {
+            Rectangle::new(output_geo.loc + zone.loc, zone.size)
+        } else {
+            output_geo
+        }
+    }
+
+    pub fn is_window_fullscreen(&self, window: &Window) -> bool {
+        window
+            .toplevel()
+            .is_some_and(|t| self.fullscreen_windows.iter().any(|s| s == t.wl_surface()))
+    }
+
+    pub fn active_window_is_fullscreen(&self) -> bool {
+        self.focused_window()
+            .is_some_and(|w| self.is_window_fullscreen(&w))
+    }
+
+    pub fn window_area_for(&self, window: &Window) -> Rectangle<i32, Logical> {
+        if self.is_window_fullscreen(window) {
+            self.output_area()
+        } else {
+            self.maximized_area()
+        }
+    }
+
+    /// Configura a janela como `Maximized` (com barra de janela/abas/botões
+    /// abaixo da barra superior) ou `Fullscreen` quando ela pediu explicitamente.
+    pub fn configure_window(&self, window: &Window) {
+        let Some(toplevel) = window.toplevel() else { return };
+        let fullscreen = self.is_window_fullscreen(window);
+        let area = self.window_area_for(window);
+        toplevel.with_pending_state(|state| {
+            state.size = Some(area.size);
+            state.bounds = Some(area.size);
+            if fullscreen {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
+            } else {
+                state.states.set(xdg_toplevel::State::Maximized);
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+            }
+            state.states.unset(xdg_toplevel::State::Resizing);
+        });
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
+        }
+    }
+
+    /// Alterna o estado de fullscreen explícito de uma janela (ex.: F11 ou vídeo).
+    pub fn set_window_fullscreen(&mut self, window: &Window, fullscreen: bool) {
+        let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
+            return;
+        };
+        if fullscreen {
+            if !self.fullscreen_windows.iter().any(|s| s == &surface) {
+                self.fullscreen_windows.push(surface);
+            }
+        } else {
+            self.fullscreen_windows.retain(|s| s != &surface);
+        }
+        let pos = self.pointer.current_location();
+        self.update_menu_bar_visibility_at(pos);
+        if self.transition.is_none() && !self.show_window_preview {
+            self.map_active_focused();
+        } else {
+            self.configure_window(window);
+        }
+    }
+
+    fn set_keyboard_focus(&mut self, window: Option<&Window>) {
+        let serial = SERIAL_COUNTER.next_serial();
+        let keyboard = self.seat.get_keyboard().unwrap();
+        match window.and_then(|w| w.toplevel().map(|t| t.wl_surface().clone())) {
+            Some(surface) => keyboard.set_focus(self, Some(surface), serial),
+            None => keyboard.set_focus(self, Option::<WlSurface>::None, serial),
+        }
+    }
+
+    /// Foca a janela do Space ativo (sem animação). Se ela estiver mapeada
+    /// durante uma transição, apenas termina a transição na hora.
+    pub fn refocus_active_window(&mut self) {
+        self.finish_transition_instant();
+        let focused = self.focused_window();
+        self.map_active_focused();
+        self.set_keyboard_focus(focused.as_ref());
+        self.sync_close_button_watchers();
+    }
+
+    /// Mapeia no Space do Smithay somente a janela focada do Space ativo
+    /// (desmapeia todas as outras que estiverem mapeadas).
+    pub fn map_active_focused(&mut self) {
+        let pos = self.pointer.current_location();
+        self.update_menu_bar_visibility_at(pos);
+        let focused = self.focused_window();
+        let mapped: Vec<Window> = self.space.elements().cloned().collect();
+        for window in &mapped {
+            let keep = focused.as_ref().is_some_and(|f| same_window(f, window));
+            if !keep {
+                window.set_activated(false);
+                if let Some(t) = window.toplevel() {
+                    if t.is_initial_configure_sent() {
+                        t.send_pending_configure();
+                    }
+                }
+                self.space.unmap_elem(window);
+            }
+        }
+        if let Some(window) = focused {
+            let area = self.window_area_for(&window);
+            self.space.map_element(window.clone(), area.loc, true);
+            self.configure_window(&window);
+        }
+        self.sync_close_button_watchers();
+    }
+
+    /// Garante que exista um Space com índice `idx` (cria vazios no fim).
+    pub fn ensure_workspace(&mut self, idx: usize) {
+        while self.workspaces.len() <= idx {
+            self.workspaces.push(Workspace::default());
+        }
+    }
+
+    /// Registra uma janela nova: no Space vazio atual ou num Space dedicado.
+    pub fn add_window(&mut self, window: Window) {
+        self.finish_transition_instant();
+        if self.workspaces[self.active_workspace].windows.is_empty() {
+            let ws = &mut self.workspaces[self.active_workspace];
+            ws.windows.push(window.clone());
+            ws.focused = Some(window.clone());
+            self.map_active_focused();
+            self.set_keyboard_focus(Some(&window));
+        } else {
+            let from = self.focused_window();
+            let new_idx = self.active_workspace + 1;
+            self.workspaces.insert(
+                new_idx,
+                Workspace {
+                    windows: vec![window.clone()],
+                    focused: Some(window.clone()),
+                },
+            );
+            self.active_workspace = new_idx;
+            self.show_window_preview = false;
+            self.start_transition(from, Some(window.clone()), 1, 0.0, 1.0);
+            self.set_keyboard_focus(Some(&window));
+        }
+        self.sync_close_button_watchers();
+        debug!(spaces = self.workspaces.len(), "janela adicionada ao Space {}", self.active_workspace);
+    }
+
+    /// Move uma janela para um Space próprio quando ela é maximizada/fullscreen.
+    pub fn move_window_to_dedicated_space(&mut self, window: &Window) {
+        self.finish_transition_instant();
+        let Some(idx) = self.workspace_index_of(window) else {
+            return;
+        };
+        if self.workspaces[idx].windows.len() <= 1 {
+            return;
+        }
+        self.workspaces[idx]
+            .windows
+            .retain(|w| !same_window(w, window));
+        if self.workspaces[idx]
+            .focused
+            .as_ref()
+            .is_some_and(|f| same_window(f, window))
+        {
+            self.workspaces[idx].focused = self.workspaces[idx].windows.last().cloned();
+        }
+        let new_idx = idx + 1;
+        self.workspaces.insert(
+            new_idx,
+            Workspace {
+                windows: vec![window.clone()],
+                focused: Some(window.clone()),
+            },
+        );
+        if idx == self.active_workspace {
+            let from = self.workspaces[idx].focused.clone();
+            self.active_workspace = new_idx;
+            self.show_window_preview = false;
+            self.start_transition(from, Some(window.clone()), 1, 0.0, 1.0);
+            self.set_keyboard_focus(Some(window));
+        } else if new_idx <= self.active_workspace {
+            self.active_workspace += 1;
+        }
+    }
+
+    /// Foca uma janela (troca de Space se necessário, com animação).
+    pub fn activate_window(&mut self, window: Window) {
+        self.finish_transition_instant();
+        let Some(idx) = self.workspace_index_of(&window) else {
+            return;
+        };
+        // MRU: joga para o fim da pilha e marca como focada.
+        let ws = &mut self.workspaces[idx];
+        if let Some(pos) = ws.windows.iter().position(|w| same_window(w, &window)) {
+            let w = ws.windows.remove(pos);
+            ws.windows.push(w);
+        }
+        ws.focused = Some(window.clone());
+        if idx == self.active_workspace {
+            self.map_active_focused();
+            self.set_keyboard_focus(Some(&window));
+        } else {
+            let dir = if idx > self.active_workspace { 1 } else { -1 };
+            self.switch_to_workspace(idx, dir);
+        }
+    }
+
+    /// Troca de Space (direção para a animação). Cria o destino se preciso.
+    pub fn switch_to_workspace(&mut self, idx: usize, dir: i32) {
+        self.finish_transition_instant();
+        self.ensure_workspace(idx);
+        if idx == self.active_workspace {
+            return;
+        }
+        let from = self.focused_window();
+        let prev_active = self.active_workspace;
+        self.active_workspace = idx;
+        let to = self.focused_window();
+        self.show_window_preview = false;
+        self.start_transition(from, to, dir, 0.0, 1.0);
+        self.set_keyboard_focus(self.focused_window().as_ref());
+        let _ = prev_active;
+        self.cleanup_empty_spaces();
+        self.sync_close_button_watchers();
+    }
+
+    pub fn switch_space_relative(&mut self, dir: i32) {
+        let target = (self.active_workspace as i32 + dir).max(0) as usize;
+        // Para frente além do último: cria um Space novo vazio (como no macOS
+        // ao arrastar/ativar "desktop" novo). Para trás no início: nada.
+        if dir > 0 {
+            self.switch_to_workspace(target, dir);
+        } else if target != self.active_workspace {
+            self.switch_to_workspace(target, dir);
+        }
+    }
+
+    /// Cmd+Tab / Cmd+Shift+Tab: cicla todos os apps abertos nos Spaces.
+    pub fn cycle_app(&mut self, dir: i32) {
+        self.finish_transition_instant();
+        let all: Vec<Window> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| ws.windows.iter().cloned())
+            .collect();
+        if all.is_empty() {
+            return;
+        }
+        // Sem app focado (minimizado), Cmd+Tab foca o mais recente.
+        let Some(focused) = self.focused_window() else {
+            let window = self.workspaces[self.active_workspace]
+                .windows
+                .last()
+                .cloned()
+                .unwrap_or_else(|| all.last().unwrap().clone());
+            self.activate_window(window);
+            return;
+        };
+        if all.len() < 2 {
+            return;
+        }
+        let cur = all
+            .iter()
+            .position(|w| same_window(w, &focused))
+            .unwrap_or(all.len() - 1);
+        let next = (cur as i32 + dir).rem_euclid(all.len() as i32) as usize;
+        let window = all[next].clone();
+        self.activate_window(window);
+    }
+
+    /// Move o app focado para o Space vizinho (Cmd+Shift+←/→) e segue com ele.
+    pub fn move_focused_to_space_relative(&mut self, dir: i32) {
+        self.finish_transition_instant();
+        let Some(window) = self.focused_window() else { return };
+        let target = self.active_workspace as i32 + dir;
+        if target < 0 {
+            return;
+        }
+        let target = target as usize;
+        self.ensure_workspace(target);
+        let from = self.active_workspace;
+        self.workspaces[from]
+            .windows
+            .retain(|w| !same_window(w, &window));
+        if self.workspaces[from]
+            .focused
+            .as_ref()
+            .is_some_and(|f| same_window(f, &window))
+        {
+            self.workspaces[from].focused = self.workspaces[from].windows.last().cloned();
+        }
+        self.workspaces[target].windows.push(window.clone());
+        self.workspaces[target].focused = Some(window);
+        self.active_workspace = target;
+        self.map_active_focused();
+        self.set_keyboard_focus(self.focused_window().as_ref());
+        self.cleanup_empty_spaces();
+    }
+
+    pub fn close_focused(&mut self) {
+        if let Some(window) = self.focused_window() {
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.send_close();
+            }
+        }
+    }
+
+    /// Minimiza (Cmd+M): desfoca o app atual (volta o anterior da pilha,
+    /// ou desktop vazio). O app continua no Space — Cmd+Tab volta nele.
+    pub fn minimize_focused(&mut self) {
+        self.finish_transition_instant();
+        let Some(focused) = self.focused_window() else { return };
+        let ws = &mut self.workspaces[self.active_workspace];
+        // O minimizado vai para o início da pilha; foca o próximo (ou desktop).
+        if let Some(pos) = ws.windows.iter().position(|w| same_window(w, &focused)) {
+            let w = ws.windows.remove(pos);
+            ws.windows.insert(0, w);
+        }
+        ws.focused = if ws.windows.len() >= 2 {
+            ws.windows.last().cloned()
+        } else {
+            None // único app minimizado: desktop vazio
+        };
+        let focused = self.focused_window();
+        self.map_active_focused();
+        self.set_keyboard_focus(focused.as_ref());
+        self.sync_close_button_watchers();
+    }
+
+    /// Mission Control: mapeia todos os apps de todos os Spaces (para o preview
+    /// renderizá-los) ou volta ao normal (só o focado).
+    /// Se `grid` for true, organiza as janelas em uma grade flexível.
+    pub fn set_overview(&mut self, on: bool, grid: bool) {
+        self.finish_transition_instant();
+        self.show_window_preview = on;
+        if on {
+            let windows: Vec<Window> = self
+                .workspaces
+                .iter()
+                .flat_map(|ws| ws.windows.iter().cloned())
+                .collect();
+            if grid && !windows.is_empty() {
+                self.set_overview_grid(&windows);
+            } else {
+                for window in &windows {
+                    let area = self.window_area_for(window);
+                    self.configure_window(window);
+                    self.space.map_element(window.clone(), area.loc, false);
+                }
+            }
+        } else {
+            self.map_active_focused();
+            let focused = self.focused_window();
+            self.set_keyboard_focus(focused.as_ref());
+        }
+        self.sync_close_button_watchers();
+    }
+
+    /// Organiza as janelas em uma grade flexível (até 3 colunas).
+    /// Similar ao layout de iPadOS/Stage Manager na visão geral.
+    fn set_overview_grid(&mut self, windows: &[Window]) {
+        let output_area = self.output_area();
+        let max_cols = 3usize;
+        let cols = std::cmp::min(windows.len(), max_cols);
+        let rows = (windows.len() + cols - 1) / cols; // ceil division
+
+        // Calcula largura/altura das células usando f64 para arredondamento
+        let cell_w = output_area.size.w as f64 / cols as f64;
+        let cell_h = (output_area.size.h.saturating_sub(28)) as f64 / rows.max(1) as f64;
+
+        for (i, window) in windows.iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            // Positions are i32, so cast the cell dimensions
+            let cell_w_i32 = cell_w as i32;
+            let cell_h_i32 = cell_h as i32;
+            let x = output_area.loc.x + (col as i32) * cell_w_i32;
+            let y = output_area.loc.y + 28 + (row as i32) * cell_h_i32; // +28 para a barra
+            let w = cell_w_i32.max(1);
+            let h = cell_h_i32.max(1);
+
+            self.configure_window(window);
+            self.space.map_element(window.clone(), Point::new(x, y), false);
+            // Ajustar tamanho da janela para o cell
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.with_pending_state(|state| {
+                    state.size = Some(Size::new(w, h));
+                    state.bounds = Some(Size::new(w, h));
+                });
+                if toplevel.is_initial_configure_sent() {
+                    toplevel.send_pending_configure();
+                }
+            }
+        }
+    }
+
+    /// Mostra visão geral de todos os apps instalados (lista, não apenas windows abertos).
+    /// Diferente do set_overview que mostra windows abertos, este pode mostrar
+    /// o launcher de aplicativos ou uma lista de apps instalados.
+    pub fn set_installed_apps_overview(&mut self, on: bool) {
+        self.finish_transition_instant();
+        self.show_installed_apps_overview = on;
+        if on {
+            // Aqui seria exibida a lista de apps instalados
+            // Por enquanto, apenas marcamos o estado e podemos abrir o menu de apps
+            tracing::info!("installed apps overview activated");
+        } else {
+            self.map_active_focused();
+            let focused = self.focused_window();
+            self.set_keyboard_focus(focused.as_ref());
+        }
+        self.sync_close_button_watchers();
+    }
+
+    pub fn toggle_overview(&mut self) {
+        let on = !self.show_window_preview;
+        self.set_overview(on, false); // sem grid por padrão
+    }
+
+    pub fn show_installed_apps_overview(&mut self) {
+        let on = !self.show_installed_apps_overview;
+        self.set_installed_apps_overview(on);
+    }
+
+    pub fn restore_hidden_menu_layers(&mut self) {
+        self.hidden_menu_layers.retain(|(_, l)| l.alive());
+        let hidden = std::mem::take(&mut self.hidden_menu_layers);
+        for (output, layer) in hidden {
+            let mut map = layer_map_for_output(&output);
+            if map
+                .layer_for_surface(layer.wl_surface(), WindowSurfaceType::TOPLEVEL)
+                .is_none()
+            {
+                let _ = map.map_layer(&layer);
+            }
+            map.arrange();
+        }
+        self.menu_bar_visible = true;
+    }
+
+    /// Autohide da barra superior, estilo fullscreen do macOS: as layers
+    /// `Top` (ex.: Waybar) ficam desmapeadas — logo fora da renderização e
+    /// dos cliques, com o app donando a tela inteira — enquanto o ponteiro
+    /// estiver longe do topo. Encostar na faixa superior as remapeia por
+    /// cima do app. Não esconde layer com popup aberto (menu da própria
+    /// barra, ex.: tray), com foco de teclado ou durante um grab.
+    pub fn update_menu_bar_visibility_at(&mut self, pos: Point<f64, Logical>) {
+        let should_autohide =
+            self.config.behavior.autohide_menu_bar || self.active_window_is_fullscreen();
+        if !should_autohide {
+            if !self.hidden_menu_layers.is_empty() || !self.menu_bar_visible {
+                self.restore_hidden_menu_layers();
+            }
+            return;
+        }
+        if self.pointer.is_grabbed() {
+            return;
+        }
+        self.hidden_menu_layers.retain(|(_, l)| l.alive());
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
+        if outputs.is_empty() {
+            return;
+        }
+
+        // Decide pela posição: quando escondida, só mostra ao encostar na borda
+        // superior (<= 2px) para não cobrir cliques nas abas/botões do app;
+        // 8px abaixo dela (zona morta anti-flicker) mantém o estado anterior.
+        let mut want_visible = self.menu_bar_visible;
+        let mut top_layers: Vec<(Output, Vec<LayerSurface>)> = Vec::new();
+        for output in &outputs {
+            let Some(geo) = self.space.output_geometry(output) else {
+                continue;
+            };
+            let mut bottom = geo.loc.y + 28;
+            let mut layers = Vec::new();
+            {
+                let map = layer_map_for_output(output);
+                for layer in map.layers_on(Layer::Top) {
+                    layers.push(layer.clone());
+                    if let Some(g) = map.layer_geometry(layer) {
+                        bottom = bottom.max(geo.loc.y + g.loc.y + g.size.h);
+                    }
+                }
+            }
+            for (o, l) in self
+                .hidden_menu_layers
+                .iter()
+                .filter(|(o, _)| o == output)
+            {
+                bottom = bottom.max(geo.loc.y + l.bbox().size.h);
+            }
+            top_layers.push((output.clone(), layers));
+
+            let in_x = pos.x >= geo.loc.x as f64
+                && pos.x < (geo.loc.x + geo.size.w) as f64;
+            if !in_x {
+                continue;
+            }
+            let local_y = pos.y - geo.loc.y as f64;
+            let strip = (bottom - geo.loc.y) as f64;
+            if !self.menu_bar_visible {
+                if local_y <= 2.0 {
+                    want_visible = true;
+                }
+            } else if local_y >= strip + 8.0 {
+                want_visible = false;
+            }
+        }
+        let was_visible = self.menu_bar_visible;
+        self.menu_bar_visible = want_visible;
+        tracing::debug!(pos_x = pos.x, pos_y = pos.y, want_visible, "autohide da barra");
+        if want_visible != was_visible {
+            tracing::info!(want_visible, "barra superior {}", if want_visible { "reapareceu" } else { "escondida" });
+        }
+
+        if want_visible {
+            let hidden = std::mem::take(&mut self.hidden_menu_layers);
+            for (output, layer) in hidden {
+                let mut map = layer_map_for_output(&output);
+                if map
+                    .layer_for_surface(layer.wl_surface(), WindowSurfaceType::TOPLEVEL)
+                    .is_none()
+                {
+                    let _ = map.map_layer(&layer);
+                }
+                map.arrange();
+            }
+            return;
+        }
+
+        let kbd_focus = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus());
+        for (output, layers) in top_layers {
+            for layer in layers {
+                if PopupManager::popups_for_surface(layer.wl_surface())
+                    .next()
+                    .is_some()
+                {
+                    continue;
+                }
+                if kbd_focus.as_ref() == Some(layer.wl_surface()) {
+                    continue;
+                }
+                {
+                    let mut map = layer_map_for_output(&output);
+                    map.unmap_layer(&layer);
+                    map.arrange();
+                }
+                self.hidden_menu_layers.push((output.clone(), layer));
+            }
+        }
+    }
+
+    pub fn start_transition(
+        &mut self,
+        from: Option<Window>,
+        to: Option<Window>,
+        dir: i32,
+        from_progress: f64,
+        to_progress: f64,
+    ) {
+        let base = self.config.spaces.animation_ms.max(1) as f64;
+        let span = (to_progress - from_progress).abs();
+        let duration_ms = (base * span).max(1.0) as u64;
+        self.transition = Some(Transition {
+            from,
+            to,
+            dir,
+            start: Instant::now(),
+            duration_ms,
+            from_progress,
+            to_progress,
+        });
+        self.update_transition();
+    }
+
+    fn transition_locations(&self, tr: &Transition, progress: f64) -> (Point<i32, Logical>, Point<i32, Logical>) {
+        let output_area = self.output_area();
+        let base_x = output_area.loc.x;
+        let w = output_area.size.w as f64;
+        let dir = tr.dir as f64;
+        let from_x = base_x + (-dir * progress * w).round() as i32;
+        let to_x = base_x + (dir * (1.0 - progress) * w).round() as i32;
+        let from_y = tr
+            .from
+            .as_ref()
+            .map(|w| self.window_area_for(w).loc.y)
+            .unwrap_or(output_area.loc.y);
+        let to_y = tr
+            .to
+            .as_ref()
+            .map(|w| self.window_area_for(w).loc.y)
+            .unwrap_or(output_area.loc.y);
+        (Point::from((from_x, from_y)), Point::from((to_x, to_y)))
+    }
+
+    /// Avança a animação corrente. Chamado todo frame pelos backends.
+    pub fn update_transition(&mut self) {
+        let Some(tr) = self.transition.clone() else { return };
+        let now = Instant::now();
+        let progress = tr.progress_at(now);
+        let (from_loc, to_loc) = self.transition_locations(&tr, progress);
+        if let Some(window) = &tr.from {
+            self.configure_window(window);
+            self.space.map_element(window.clone(), from_loc, false);
+        }
+        if let Some(window) = &tr.to {
+            self.configure_window(window);
+            self.space.map_element(window.clone(), to_loc, false);
+        }
+        if tr.finished(now) {
+            self.finish_transition();
+        }
+    }
+
+    pub fn finish_transition(&mut self) {
+        let Some(tr) = self.transition.take() else { return };
+        let pos = self.pointer.current_location();
+        self.update_menu_bar_visibility_at(pos);
+        if tr.to_progress >= 1.0 {
+            if let Some(window) = &tr.from {
+                window.set_activated(false);
+                self.space.unmap_elem(window);
+            }
+            if let Some(window) = &tr.to {
+                let area = self.window_area_for(window);
+                self.space.map_element(window.clone(), area.loc, true);
+                self.configure_window(window);
+            }
+        } else {
+            // Animação revertida (gesto cancelado): volta para a origem.
+            if let Some(window) = &tr.to {
+                window.set_activated(false);
+                self.space.unmap_elem(window);
+            }
+            if let Some(window) = &tr.from {
+                let area = self.window_area_for(window);
+                self.space.map_element(window.clone(), area.loc, true);
+                self.configure_window(window);
+            }
+        }
+        self.cleanup_empty_spaces();
+    }
+
+    pub fn finish_transition_instant(&mut self) {
+        if self.transition.is_some() {
+            self.finish_transition();
+        }
+    }
+
+    /// Remove janelas mortas das pilhas e Spaces vazios (exceto o ativo).
+    /// Re-mapeia o focado se o focado anterior tiver morrido.
+    pub fn cleanup_workspaces(&mut self) {
+        self.fullscreen_windows.retain(|s| s.alive());
+        self.client_decorations.retain(|s, _| s.alive());
+        let prev_focus_surface = self
+            .focused_window()
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
+        let active_before = self.workspaces[self.active_workspace].windows.len();
+        let mut changed = false;
+        for ws in &mut self.workspaces {
+            let before = ws.windows.len();
+            ws.windows.retain(|w| w.alive());
+            if ws.windows.len() != before {
+                changed = true;
+            }
+            let focused_dead = ws
+                .focused
+                .as_ref()
+                .is_some_and(|f| !ws.windows.iter().any(|w| same_window(w, f)));
+            if focused_dead {
+                ws.focused = ws.windows.last().cloned();
+            }
+        }
+        let active_died_empty = active_before > 0
+            && self.workspaces[self.active_workspace].windows.is_empty()
+            && self.workspaces.len() > 1;
+        if active_died_empty {
+            self.workspaces.remove(self.active_workspace);
+            self.active_workspace = self
+                .active_workspace
+                .saturating_sub(1)
+                .min(self.workspaces.len() - 1);
+            changed = true;
+        }
+        self.cleanup_empty_spaces();
+        if self.active_workspace >= self.workspaces.len() {
+            self.active_workspace = self.workspaces.len() - 1;
+        }
+        let new_focus_surface = self
+            .focused_window()
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
+        if prev_focus_surface != new_focus_surface {
+            changed = true;
+        }
+        if changed && self.transition.is_none() {
+            self.map_active_focused();
+            let focused = self.focused_window();
+            self.set_keyboard_focus(focused.as_ref());
+        }
+        self.sync_close_button_watchers();
+    }
+
+    pub fn cleanup_empty_spaces(&mut self) {
+        if self.workspaces.len() <= 1 {
+            return;
+        }
+        let active = self.active_workspace;
+        let mut new_active = 0;
+        let mut kept = Vec::with_capacity(self.workspaces.len());
+        for (i, ws) in self.workspaces.iter().enumerate() {
+            if i == active || !ws.windows.is_empty() {
+                if i == active {
+                    new_active = kept.len();
+                }
+                kept.push(ws.clone());
+            }
+        }
+        if kept.is_empty() {
+            kept.push(Workspace::default());
+            new_active = 0;
+        }
+        self.workspaces = kept;
+        self.active_workspace = new_active;
+    }
+}
+
+fn ensure_initial_configure(
+    surface: &WlSurface,
+    space: &Space<Window>,
+    popups: &mut PopupManager,
+    window: Option<&Window>,
+    window_cfg: Option<(Size<i32, Logical>, bool)>,
+) -> bool {
+    with_surface_tree_upward(
+        surface,
+        (),
+        |_, _, _| TraversalAction::DoChildren(()),
+        |_, states, _| {
+            states
+                .data_map
+                .insert_if_missing(|| RefCell::new(SurfaceData::default()));
+        },
+        |_, _, _| true,
+    );
+
+    if let Some(window) = window {
+        if let Some(toplevel) = window.toplevel() {
+            let initial_configure_sent = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<XdgToplevelSurfaceData>()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .initial_configure_sent
+            });
+            if !initial_configure_sent {
+                let (size, is_fullscreen) = window_cfg.unwrap_or_else(|| {
+                    let s = space
+                        .outputs()
+                        .next()
+                        .and_then(|o| space.output_geometry(o))
+                        .map(|g| g.size)
+                        .unwrap_or_else(|| Size::from((1280, 800)));
+                    (s, false)
+                });
+                toplevel.with_pending_state(|state| {
+                    state.size = Some(size);
+                    state.bounds = Some(size);
+                    if is_fullscreen {
+                        state.states.set(xdg_toplevel::State::Fullscreen);
+                        state.states.unset(xdg_toplevel::State::Maximized);
+                    } else {
+                        state.states.set(xdg_toplevel::State::Maximized);
+                        state.states.unset(xdg_toplevel::State::Fullscreen);
+                    }
+                    state.states.unset(xdg_toplevel::State::Resizing);
+                });
+                toplevel.send_configure();
+            }
+        }
+        return false;
+    }
+
+    if let Some(popup) = popups.find_popup(surface) {
+        let popup = match popup {
+            PopupKind::Xdg(ref popup) => popup,
+            PopupKind::InputMethod(ref _input_popup) => {
+                return false;
+            }
+        };
+
+        if !popup.is_initial_configure_sent() {
+            popup.send_configure().expect("initial configure failed");
+        }
+
+        return false;
+    };
+
+    if let Some(output) = space.outputs().find(|o| {
+        let map = layer_map_for_output(o);
+        map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+            .is_some()
+    }) {
+        let initial_configure_sent = with_states(surface, |states| {
+            states
+                .data_map
+                .get::<LayerSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .initial_configure_sent
+        });
+
+        let mut map = layer_map_for_output(output);
+        let before = map.non_exclusive_zone();
+        map.arrange();
+        let after = map.non_exclusive_zone();
+        if !initial_configure_sent {
+            let layer = map
+                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                .unwrap();
+
+            layer.layer_surface().send_configure();
+        }
+        return before != after;
+    };
+
+    false
+}
+
+/// Reorganiza outputs lado a lado e redesenha em fullscreen o app focado.
+/// Chamado em resize/hotplug (winit/udev).
+pub fn fixup_positions(space: &mut Space<Window>) {
+    let mut offset = Point::<i32, Logical>::from((0, 0));
+    for output in space.outputs().cloned().collect::<Vec<_>>().into_iter() {
+        let size = space
+            .output_geometry(&output)
+            .map(|geo| geo.size)
+            .unwrap_or_else(|| Size::from((0, 0)));
+        space.map_output(&output, offset);
+        layer_map_for_output(&output).arrange();
+        offset.x += size.w;
+    }
+}

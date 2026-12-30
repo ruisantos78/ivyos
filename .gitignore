@@ -1,0 +1,18 @@
+# Build artifacts
+target/
+*.rs.bak
+*.pyc
+__pycache__/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# Local config
+.env

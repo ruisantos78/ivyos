@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "servers": {
+      "cortana": {
+        "type": "remote",
+        "url": "http://cortana:13305/mcp"
+      }
+    }
+  }
+}

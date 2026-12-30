@@ -1,0 +1,53 @@
+[package]
+name = "ivy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Compositor Wayland em Rust (Smithay) com look & feel macOS: Spaces fullscreen, Cmd+setas e gestos de trackpad"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+
+[dependencies]
+bitflags = "2.2.1"
+tracing = { version = "0.1.37", features = ["max_level_trace", "release_max_level_debug"] }
+tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
+xkbcommon = "0.8.0"
+xcursor = "0.3.3"
+profiling = "1.0"
+thiserror = "2"
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+smithay-drm-extras = { version = "0.1.0", default-features = false }
+
+[dependencies.smithay]
+version = "0.7.1"
+default-features = false
+features = [
+    "desktop",
+    "wayland_frontend",
+    # TTY direto (KMS/DRM + libinput + libseat)
+    "backend_udev",
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_session_libseat",
+    "renderer_gl",
+    "renderer_multi",
+    "use_system_lib",
+    # Dev aninhado (dentro de outro gráfico)
+    "backend_winit",
+]
+
+[features]
+default = []
+debug = []
+egl = []
+renderer_sync = []
+backend_egl = []
+# Fase 2: XWayland (apps X11). Código ainda não ligado; ver README "Roadmap".
+xwayland = ["smithay/xwayland", "smithay/x11rb_event_source"]

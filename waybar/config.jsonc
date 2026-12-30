@@ -1,0 +1,51 @@
+{
+  // Barra superior estilo macOS: menu Ivy (♠) e nome/menu do app ativo à esquerda;
+  // bandeja, data/hora, Central de Controle e fechar à direita.
+  // Posicione em ~/.config/ivy/waybar/config.jsonc
+  "layer": "top",
+  "position": "top",
+  "height": 28,
+  "exclusive": true,
+  "spacing": 4,
+  "modules-left": ["custom/apple", "custom/app"],
+  "modules-center": [],
+  "modules-right": ["tray", "clock", "custom/control-center", "custom/close"],
+
+  "custom/apple": {
+    "format": "♠",
+    "tooltip": "Menu Ivy",
+    "menu": "on-click",
+    "menu-file": "$HOME/.config/ivy/waybar/menu.xml",
+    "menu-actions": {
+      "settings": "foot -e nano ~/.config/ivy/config.toml",
+      "reboot": "systemctl reboot",
+      "poweroff": "systemctl poweroff",
+      "quit_ivy": "ivy ctl quit"
+    }
+  },
+  "custom/app": {
+    "exec": "ivy ctl watch-active-app",
+    "return-type": "json",
+    "escape": true,
+    "restart-interval": 2,
+    "on-click": "sh -c 'command -v ivy-app-menu >/dev/null 2>&1 && ivy-app-menu || $HOME/.local/bin/ivy-app-menu'"
+  },
+  "tray": { "spacing": 10 },
+  "custom/control-center": {
+    "format": "☰",
+    "tooltip": "Central de Controle",
+    "on-click": "sh -c 'command -v ivy-control-center >/dev/null 2>&1 && ivy-control-center || $HOME/.local/bin/ivy-control-center'",
+    "on-scroll-up": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%",
+    "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%"
+  },
+  "clock": {
+    "format": "{:%a %d %b  %H:%M}",
+    "tooltip": false
+  },
+  "custom/close": {
+    "exec": "ivy ctl watch-close-button",
+    "return-type": "json",
+    "restart-interval": 2,
+    "on-click": "ivy ctl close-focused"
+  }
+}

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="undo">
+        <property name="label">Desfazer  ⌘Z</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="redo">
+        <property name="label">Refazer  ⇧⌘Z</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep1"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="cut">
+        <property name="label">Recortar  ⌘X</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="copy">
+        <property name="label">Copiar  ⌘C</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="paste">
+        <property name="label">Colar  ⌘V</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkSeparatorMenuItem" id="sep2"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="select_all">
+        <property name="label">Selecionar tudo  ⌘A</property>
+      </object>
+    </child>
+  </object>
+</interface>

@@ -1,0 +1,50 @@
+# Ivy — copie para ~/.config/ivy/config.toml e ajuste.
+# Sem este arquivo, os defaults abaixo entram em vigor.
+
+[keyboard]
+# MacBookPro9,2 US-Intl: layout "us" + variante "intl" (dead keys p/ acentos).
+# ABNT2 seria: layout = "br", variant = "abnt2".
+layout = "us"
+variant = "intl"
+# Ex.: "ctrl:nocaps" põe Ctrl no lugar do Caps Lock (clássico mac);
+#      "altwin:swap_alt_win" troca Alt<->Super (Option<->Cmd).
+options = ""
+repeat_rate = 30
+repeat_delay = 300
+
+[trackpad]
+tap_to_click = true          # toque = clique
+natural_scroll = true        # rolagem natural (estilo macOS)
+clickfinger = true           # 3 dedos = botão do meio
+middle_emulation = true
+disable_while_typing = true  # DWT, se suportado
+speed = 0.0                  # -1.0 .. 1.0 (libinput)
+
+[spaces]
+animation_ms = 200           # deslize entre Spaces
+gesture_threshold = 50.0     # quanto arrastar (unid. libinput) p/ trocar de Space
+gesture_fingers = 3          # dedos do swipe horizontal (3 ou 4)
+
+[apps]
+terminal = "foot"
+launcher = "fuzzel"          # Cmd+Space (Spotlight)
+app_center = "ivy-launchpad" # F4 (Application Center / Launchpad)
+# Comandos ao iniciar (WAYLAND_DISPLAY já definido). Exemplos:
+autostart = [
+  "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP",
+  "foot",
+  "waybar -c ~/.config/ivy/waybar/config.jsonc -s ~/.config/ivy/waybar/style.css",
+  "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+]
+
+[behavior]
+# false (padrão): Cmd+W vai para o app (fechar aba etc.); Cmd+Q fecha a janela.
+# true: Cmd+W também fecha a janela.
+close_on_cmd_w = false
+# false (padrão): barra superior (Waybar) sempre visível; apps abrem maximizados
+# logo abaixo dela, com barra de janela/abas/botões/endereços acessíveis.
+# true: esconde a barra até encostar o mouse na borda superior da tela.
+autohide_menu_bar = false
+# true (padrão): traduz atalhos estilo macOS com Cmd (C/V/X/Z/A/F/S/T/W/R/L/N/P)
+# para Ctrl (e Ctrl+Shift+C/V/N em terminais).
+macos_shortcuts = true

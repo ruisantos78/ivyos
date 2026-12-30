@@ -1,0 +1,104 @@
+/* Barra superior e menus GTK nativos translúcidos estilo macOS escuro. */
+* {
+  font-family: "Adwaita Sans", "Noto Sans", sans-serif;
+  font-size: 13px;
+  min-height: 0;
+}
+
+window#waybar {
+  background: rgba(28, 28, 34, 0.84);
+  color: #ececf1;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#custom-apple {
+  margin: 2px 2px 2px 6px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-family: "DejaVu Sans", "Adwaita Sans", "Noto Sans", sans-serif; /* ♠ U+2660 */
+  font-size: 15px;
+  transition: background-color 120ms ease;
+}
+
+#custom-app {
+  margin: 2px 2px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-weight: 700;
+  transition: background-color 120ms ease;
+}
+
+#tray {
+  margin: 2px 2px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+#custom-control-center {
+  margin: 2px 2px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-family: "DejaVu Sans", "Adwaita Sans", sans-serif;
+  font-size: 14px;
+  transition: background-color 120ms ease;
+}
+
+#clock {
+  margin: 2px 2px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  transition: background-color 120ms ease;
+}
+
+#custom-close {
+  margin: 2px 6px 2px 2px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-family: "DejaVu Sans", "Adwaita Sans", sans-serif;
+  font-size: 13px;
+  color: #ececf1;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+#custom-close:hover {
+  background: rgba(255, 95, 87, 0.88);
+  color: #ffffff;
+}
+
+#custom-apple:hover,
+#custom-app:hover,
+#custom-control-center:hover,
+#clock:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Menus dropdown GTK nativos (♠ e Editar) estilo macOS escuro */
+menu {
+  padding: 6px;
+  background-color: rgba(30, 30, 36, 0.94);
+  color: #ececf1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+menu menuitem {
+  padding: 6px 14px;
+  border-radius: 6px;
+  color: #ececf1;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 80ms ease;
+}
+
+menu menuitem:hover {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+
+menu separator {
+  min-height: 1px;
+  margin: 5px 10px;
+  background-color: rgba(255, 255, 255, 0.14);
+}
