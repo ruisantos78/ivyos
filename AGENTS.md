@@ -67,6 +67,20 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   Guardas: não esconde com popup aberto (menu da própria barra), grab ativo
   ou foco de teclado na layer. Zona morta de 8px anti-flicker. Config:
   `behavior.autohide_menu_bar` (padrão `true`); Waybar com `"exclusive": false`.
+- **Pamela (assistente de IA do Ivy)** (`scripts/ivy-ai.py`, instalado em
+  `~/.local/bin/ivy-ai`): assistente de comandos Arch Linux via endpoint
+  compatível com OpenAI. Configuração e chave de API ficam em
+  `~/.config/ivy/ai.json` (`chmod 600`, fora do git; nunca versionar chaves).
+  Overrides por env: `IVY_AI_URL`, `IVY_AI_API_KEY`, `IVY_AI_MODEL` (mantendo
+  `IVY_LEMONADE_URL`/`IVY_LEMONADE_MODEL` como fallback legado). Integrada ao
+  Walker/Elephant em `walker/config.toml` e `elephant/menus/ai.lua` — acionada via
+  **Ask Pamela**, `@pamela <pedido>` ou `$ <pedido>`. Inclui skills nativas
+  dos apps do Ivy (`IVY_SKILLS`) e aceita skills extras em
+  `~/.config/ivy/skills/*.md`.
+- **Skills do workspace (`.agents/skills/`)**: `.agents/skills/ivy-apps/SKILL.md`
+  (build/instalação dos apps C/GTK3/layer-shell em `tools/`, scripts e
+  `ivy ctl`) e `.agents/skills/pamela/SKILL.md` (configuração, skills e testes
+  da Pamela).
 
 ### Como foi testado (reproduzir se precisar)
 
@@ -92,6 +106,7 @@ autohide esconde/reaparece, Mission Control por sinal, saída limpa por SIGTERM.
 | `src/drawing.rs` / `src/cursor.rs` | cursor do sistema (xcursor/fallback) |
 | `src/udev.rs` | backend TTY (DRM/KMS, GBM, dmabuf, libseat, VT switch) — adaptado do Anvil |
 | `src/winit.rs` | backend winit (dev aninhado) |
+| `scripts/ivy-ai.py` | **Pamela**, assistente de IA do Ivy (instalado em `~/.local/bin/ivy-ai`; config em `~/.config/ivy/ai.json`) |
 | `branding/` | identidade visual oficial (`ivy-os-brand-sheet.jpg`, `BRAND.md`: `#1B5E34`, `#D35400`, `#D3D8DC`, `#1E232A`) |
 
 ## Modelo de dados do WM (não quebrar)
