@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Lemonade AI command assistant for Walker/Elephant on Arch Linux.
+"""Pamela — AI command assistant for Ivy (Walker/Elephant) on Arch Linux.
 
-Queries an OpenAI-compatible Lemonade server (default http://cortana:13305),
+Queries an OpenAI-compatible chat completions endpoint configured via
+~/.config/ivy/ai.json (or IVY_AI_URL / IVY_AI_API_KEY / IVY_AI_MODEL),
 asks for a single Arch Linux shell command + short explanation, and opens an
 interactive terminal prompt requiring explicit confirmation before running.
 """
@@ -16,24 +17,131 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_URL = "http://cortana:13305"
-FALLBACK_MODEL = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
-
-SYSTEM_PROMPT = (
-    "You are an Arch Linux command assistant. The user describes a task or "
-    "package to install/manage. Respond ONLY with a valid JSON object (no "
-    "markdown fences, no extra prose) in this exact schema:\n"
-    '{"command": "<single safe bash command for Arch Linux, or empty string if no command fits>", '
-    '"explanation": "<one short sentence explaining what it does>"}\n'
-    "Prefer official pacman packages (e.g. `sudo pacman -S <pkg>`), or `yay -S <pkg>` "
-    "for AUR packages. Never chain destructive commands."
+DEFAULT_URL = "https://www.freeai.com/api/v1"
+DEFAULT_MODEL = "auto/coding:free"
+CONFIG_PATH = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+    "ivy",
+    "ai.json",
+)
+SKILLS_DIR = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+    "ivy",
+    "skills",
 )
 
+IVY_SKILLS: list[str] = [
+    "- ivy-wallpaper <image_path>: Set/reload desktop wallpaper. Run detached: `setsid -f ivy-wallpaper <image_path> >/dev/null 2>&1`.",
+    "- ivy-network-menu --wifi: Open Ivy's Wi-Fi menu popover. Run detached: `setsid -f ivy-network-menu --wifi >/dev/null 2>&1`.",
+    "- ivy-network-menu --bluetooth: Open Ivy's Bluetooth menu popover. Run detached: `setsid -f ivy-network-menu --bluetooth >/dev/null 2>&1`.",
+    "- ivy-control-center: Open Ivy's Control Center panel. Run detached: `setsid -f ivy-control-center >/dev/null 2>&1`.",
+    "- ivy-launchpad: Open Ivy's fullscreen app Launchpad. Run detached: `setsid -f ivy-launchpad >/dev/null 2>&1`.",
+    "- ivy-app-menu: Open active application menu dropdown. Run detached: `setsid -f ivy-app-menu >/dev/null 2>&1`.",
+    "- ivy-spotlight: Open Spotlight launcher. Run detached: `setsid -f ivy-spotlight >/dev/null 2>&1`.",
+    "- ivy ctl <cmd>: Control the running Ivy compositor (no setsid needed). Commands: `toggle-overview` (Mission Control), `window minimize`, `window close`, `window toggle-fullscreen`, `quit`.",
+]
 
-def detect_model(base_url: str) -> str:
-    env_model = os.environ.get("IVY_LEMONADE_MODEL", "").strip()
-    if env_model:
-        return env_model
+
+def load_extra_skills() -> list[str]:
+    if not os.path.isdir(SKILLS_DIR):
+        return []
+    extras: list[str] = []
+    try:
+        entries = sorted(os.listdir(SKILLS_DIR))
+    except OSError:
+        return []
+    for name in entries:
+        if not name.endswith(".md"):
+            continue
+        path = os.path.join(SKILLS_DIR, name)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+        except OSError:
+            continue
+        if content:
+            extras.append(content)
+    return extras
+
+
+def build_system_prompt() -> str:
+    skills_block = "\n".join(IVY_SKILLS)
+    extras = load_extra_skills()
+    if extras:
+        skills_block = skills_block + "\n\nAdditional user skills:\n" + "\n\n".join(extras)
+    return (
+        "You are Pamela, the AI command assistant for Ivy (an Arch Linux + "
+        "macOS-style Wayland desktop). The user describes a task, Ivy action, or "
+        "package to install/manage. Respond ONLY with a valid JSON object (no "
+        "markdown fences, no extra prose) in this exact schema:\n"
+        '{"command": "<single safe bash command for Arch Linux / Ivy, or empty string if no command fits>", '
+        '"explanation": "<one short sentence explaining what it does>"}\n'
+        "When the user asks to control Ivy or open an Ivy app, prefer the matching "
+        "Ivy skill below:\n"
+        f"{skills_block}\n"
+        "For Arch Linux packages, prefer official pacman packages (e.g. `sudo pacman -S <pkg>`), "
+        "or `yay -S <pkg>` for AUR packages. Never chain destructive commands."
+    )
+
+
+def load_config() -> tuple[str, str, str]:
+    data: dict = {}
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            data = loaded
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    base_url = (
+        os.environ.get("IVY_AI_URL")
+        or os.environ.get("IVY_LEMONADE_URL")
+        or data.get("base_url")
+        or data.get("baseURL")
+        or DEFAULT_URL
+    ).strip().rstrip("/")
+
+    api_key = (
+        os.environ.get("IVY_AI_API_KEY")
+        or data.get("api_key")
+        or data.get("apiKey")
+        or ""
+    ).strip()
+
+    model = (
+        os.environ.get("IVY_AI_MODEL")
+        or os.environ.get("IVY_LEMONADE_MODEL")
+        or data.get("model")
+        or DEFAULT_MODEL
+    ).strip()
+
+    return base_url, api_key, model
+
+
+def chat_completions_url(base_url: str) -> str:
+    url = base_url.rstrip("/")
+    if url.endswith("/chat/completions"):
+        return url
+    if url.endswith("/v1"):
+        return f"{url}/chat/completions"
+    return f"{url}/api/v1/chat/completions"
+
+
+def build_headers(api_key: str, stream: bool = False) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "ivy-ai/1.0",
+        "Accept": "text/event-stream" if stream else "application/json",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
+
+def detect_model(base_url: str, configured_model: str = "") -> str:
+    if configured_model and configured_model.lower() != "auto":
+        return configured_model
     try:
         with urllib.request.urlopen(f"{base_url}/api/v1/health", timeout=3) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -46,7 +154,7 @@ def detect_model(base_url: str) -> str:
                 return str(entry["model_name"])
     except Exception:
         pass
-    return FALLBACK_MODEL
+    return DEFAULT_MODEL
 
 
 def parse_assistant_reply(raw: str) -> tuple[str, str]:
@@ -87,19 +195,19 @@ def parse_assistant_reply(raw: str) -> tuple[str, str]:
     return "", "Model returned an empty response."
 
 
-def ask_lemonade(base_url: str, model: str, prompt: str) -> tuple[str, str]:
+def ask_assistant(base_url: str, api_key: str, model: str, prompt: str) -> tuple[str, str]:
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": build_system_prompt()},
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.1,
     }
     req = urllib.request.Request(
-        f"{base_url}/api/v1/chat/completions",
+        chat_completions_url(base_url),
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=build_headers(api_key, stream=False),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -110,20 +218,22 @@ def ask_lemonade(base_url: str, model: str, prompt: str) -> tuple[str, str]:
     return parse_assistant_reply(content)
 
 
-def ask_lemonade_stream(base_url: str, model: str, prompt: str, on_thinking) -> tuple[str, str]:
+def ask_assistant_stream(
+    base_url: str, api_key: str, model: str, prompt: str, on_thinking
+) -> tuple[str, str]:
     payload = {
         "model": model,
         "stream": True,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": build_system_prompt()},
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.1,
     }
     req = urllib.request.Request(
-        f"{base_url}/api/v1/chat/completions",
+        chat_completions_url(base_url),
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers=build_headers(api_key, stream=True),
         method="POST",
     )
     content_parts: list[str] = []
@@ -192,9 +302,9 @@ def wait_enter() -> None:
         pass
 
 
-def run_in_terminal(base_url: str, prompt: str) -> int:
-    model = detect_model(base_url)
-    print(f"\033[1;32mLemonade AI\033[0m ({model})", flush=True)
+def run_in_terminal(base_url: str, api_key: str, model: str, prompt: str) -> int:
+    model = detect_model(base_url, model)
+    print(f"\033[1;32mPamela\033[0m ({model})", flush=True)
     print(f"Request: {prompt}\n", flush=True)
     print("\033[2m--- Thinking (Ctrl+C to abort) ---\033[0m", flush=True)
 
@@ -209,7 +319,7 @@ def run_in_terminal(base_url: str, prompt: str) -> int:
         sys.stdout.flush()
 
     try:
-        command, explanation = ask_lemonade_stream(base_url, model, prompt, on_thinking)
+        command, explanation = ask_assistant_stream(base_url, api_key, model, prompt, on_thinking)
     except KeyboardInterrupt:
         sys.stdout.write("\033[0m\nAborted.\n")
         sys.stdout.flush()
@@ -277,11 +387,11 @@ def prompt_via_dmenu() -> str:
                 "--dmenu",
                 "--inputonly",
                 "-p",
-                "Ask Lemonade AI (e.g. install vlc)...",
+                "Ask Pamela (e.g. install vlc)...",
             ]
         )
     if shutil.which("fuzzel"):
-        candidates.append(["fuzzel", "--dmenu", "--lines", "0", "--prompt", "Lemonade AI: "])
+        candidates.append(["fuzzel", "--dmenu", "--lines", "0", "--prompt", "Pamela: "])
 
     for cmd in candidates:
         try:
@@ -341,17 +451,17 @@ def main() -> int:
             print("No prompt provided.", file=sys.stderr)
         return 0
 
-    base_url = os.environ.get("IVY_LEMONADE_URL", DEFAULT_URL).rstrip("/")
+    base_url, api_key, configured_model = load_config()
 
     if in_terminal:
-        return run_in_terminal(base_url, prompt)
+        return run_in_terminal(base_url, api_key, configured_model, prompt)
 
     if not dry_run:
         return spawn_terminal(prompt)
 
-    model = detect_model(base_url)
+    model = detect_model(base_url, configured_model)
     try:
-        command, explanation = ask_lemonade(base_url, model, prompt)
+        command, explanation = ask_assistant(base_url, api_key, model, prompt)
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")[:300]
         print(f"HTTP error {err.code}: {detail}", file=sys.stderr)

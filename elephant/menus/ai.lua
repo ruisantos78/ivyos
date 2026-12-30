@@ -1,11 +1,11 @@
 Name = "ai"
-NamePretty = "Lemonade AI"
+NamePretty = "Pamela"
 Icon = "system-search"
 Cache = false
 FixedOrder = true
 MinScore = 0
 HideFromProviderlist = false
-Description = "Ask Lemonade AI (http://cortana:13305) for Arch Linux commands"
+Description = "Ask Pamela (AI command assistant) for Arch Linux commands"
 SearchName = false
 
 Actions = {
@@ -26,23 +26,24 @@ local trigger_words = {
     ["ia"] = true,
     ["ai"] = true,
     ["ask"] = true,
-    ["lemonade"] = true,
+    ["pamela"] = true,
+    ["@pamela"] = true,
     ["llm"] = true,
     ["instalar"] = true,
     ["install"] = true,
     ["ajuda"] = true,
-    ["ask lemonade ai"] = true,
-    ["lemonade ai"] = true,
+    ["ask pamela"] = true,
+    ["pamela ai"] = true,
 }
 
 function GetEntries()
     return {
         {
-            Text = "Ask Lemonade AI",
-            Subtext = "Press Enter to ask Lemonade AI (or type $ <request>)",
+            Text = "Ask Pamela",
+            Subtext = "Press Enter to ask Pamela (or type @pamela / $ <request>)",
             Value = "ask",
             Icon = "system-search",
-            Keywords = { "ia", "ai", "lemonade", "llm", "instalar", "install", "ask", "ajuda" },
+            Keywords = { "pamela", "@pamela", "ia", "ai", "llm", "instalar", "install", "ask", "ajuda" },
         },
     }
 end
@@ -63,6 +64,9 @@ function Ask(value, args, query)
         if q_raw ~= "" and not trigger_words[string.lower(q_raw)] then
             q = q_raw
         end
+    end
+    if string.lower(q):sub(1, 7) == "@pamela" and q:sub(8, 8):match("%s") then
+        q = trim(q:sub(8))
     end
     if q == "" then
         launch_ivy_ai("--prompt-dmenu")
