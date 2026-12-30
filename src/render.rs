@@ -4,12 +4,13 @@ use smithay::{
     backend::renderer::{
         damage::{Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult},
         element::{
+            memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
             surface::WaylandSurfaceRenderElement,
             utils::{
                 ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, RelocateRenderElement,
                 RescaleRenderElement,
             },
-            AsRenderElements, RenderElement,
+            AsRenderElements, Kind, RenderElement,
         },
         Color32F, ImportAll, ImportMem, Renderer,
     },
@@ -23,13 +24,14 @@ use smithay::{
     wayland::shell::wlr_layer::Layer,
 };
 
-use crate::drawing::{PointerRenderElement, CLEAR_COLOR};
+use crate::drawing::{PointerRenderElement, CLEAR_COLOR, OVERVIEW_CLOSE_BTN_SIZE};
 
 smithay::backend::renderer::element::render_elements! {
     pub CustomRenderElements<R> where
         R: ImportAll + ImportMem;
     Pointer=PointerRenderElement<R>,
     Surface=WaylandSurfaceRenderElement<R>,
+    Memory=MemoryRenderBufferRenderElement<R>,
 }
 
 impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
@@ -37,6 +39,7 @@ impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
         match self {
             Self::Pointer(arg0) => f.debug_tuple("Pointer").field(arg0).finish(),
             Self::Surface(arg0) => f.debug_tuple("Surface").field(arg0).finish(),
+            Self::Memory(arg0) => f.debug_tuple("Memory").field(arg0).finish(),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
@@ -69,6 +72,66 @@ pub const OVERVIEW_MARGIN_X: i32 = 48;
 pub const OVERVIEW_MARGIN_Y: i32 = 56;
 pub const OVERVIEW_GAP_X: i32 = 32;
 pub const OVERVIEW_GAP_Y: i32 = 32;
+pub const OVERVIEW_CLOSE_BTN_INSET: i32 = 8;
+
+/// Visual state for a card currently being dragged inside Mission Control.
+#[derive(Debug, Clone, Copy)]
+pub struct OverviewDragVisual {
+    pub index: usize,
+    pub loc: Point<i32, Logical>,
+}
+
+/// Overview rendering inputs passed from both DRM/udev and winit backends.
+pub struct OverviewRenderParams<'a> {
+    pub show_window_preview: bool,
+    pub scroll_x: f64,
+    pub pointer_loc: Point<f64, Logical>,
+    pub drag: Option<OverviewDragVisual>,
+    pub close_btn_normal: &'a MemoryRenderBuffer,
+    pub close_btn_hover: &'a MemoryRenderBuffer,
+}
+
+/// Rectangle (logical px) for the top-right `×` force-kill button inside an overview card cell.
+pub fn overview_close_button_rect(cell: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let size = OVERVIEW_CLOSE_BTN_SIZE;
+    let x = cell.loc.x + cell.size.w - size - OVERVIEW_CLOSE_BTN_INSET;
+    let y = cell.loc.y + OVERVIEW_CLOSE_BTN_INSET;
+    Rectangle::new(Point::from((x, y)), Size::from((size, size)))
+}
+
+/// Return the grid slot index to drop a dragged card at `pos`.
+/// Prefers the cell containing `pos`; otherwise picks the nearest cell center.
+pub fn overview_drop_target_index(
+    area: Rectangle<i32, Logical>,
+    count: usize,
+    scroll_x: f64,
+    pos: Point<f64, Logical>,
+) -> Option<usize> {
+    let cells = overview_grid_cells(area, count, scroll_x);
+    if cells.is_empty() {
+        return None;
+    }
+    if let Some((idx, _)) = cells
+        .iter()
+        .enumerate()
+        .find(|(_, cell)| cell.to_f64().contains(pos))
+    {
+        return Some(idx);
+    }
+    cells
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let acx = a.loc.x as f64 + a.size.w as f64 * 0.5;
+            let acy = a.loc.y as f64 + a.size.h as f64 * 0.5;
+            let bcx = b.loc.x as f64 + b.size.w as f64 * 0.5;
+            let bcy = b.loc.y as f64 + b.size.h as f64 * 0.5;
+            let da = (pos.x - acx).powi(2) + (pos.y - acy).powi(2);
+            let db = (pos.x - bcx).powi(2) + (pos.y - bcy).powi(2);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(idx, _)| idx)
+}
 
 fn overview_card_size(area: Rectangle<i32, Logical>) -> (i32, i32) {
     let cell_w = ((area.size.w - 2 * OVERVIEW_MARGIN_X - (OVERVIEW_COLS as i32 - 1) * OVERVIEW_GAP_X)
@@ -191,27 +254,101 @@ pub fn output_elements<R>(
     space: &Space<Window>,
     custom_elements: impl IntoIterator<Item = CustomRenderElements<R>>,
     renderer: &mut R,
-    show_window_preview: bool,
-    overview_scroll_x: f64,
+    overview: OverviewRenderParams<'_>,
 ) -> (Vec<OutputRenderElements<R, WaylandSurfaceRenderElement<R>>>, Color32F)
 where
     R: Renderer + ImportAll + ImportMem,
-    R::TextureId: Clone + 'static,
+    R::TextureId: Clone + Send + 'static,
 {
     let mut output_render_elements = custom_elements
         .into_iter()
         .map(OutputRenderElements::from)
         .collect::<Vec<_>>();
 
-    if show_window_preview && space.elements_for_output(output).count() > 0 {
-        // Mission Control: draw 3x2 cards on top of the background wallpaper layer.
-        output_render_elements.extend(space_preview_elements(
-            renderer,
-            space,
-            output,
-            overview_scroll_x,
-        ));
+    let windows: Vec<&Window> = space.elements_for_output(output).collect();
+    if overview.show_window_preview && !windows.is_empty() {
+        let constrain_behavior = ConstrainBehavior {
+            reference: ConstrainReference::BoundingBox,
+            behavior: ConstrainScaleBehavior::Fit,
+            align: ConstrainAlign::CENTER,
+        };
         let output_scale = output.current_scale().fractional_scale();
+        let output_transform = output.current_transform();
+        let output_size = output
+            .current_mode()
+            .map(|mode| {
+                output_transform
+                    .transform_size(mode.size)
+                    .to_f64()
+                    .to_logical(output_scale)
+            })
+            .unwrap_or_default();
+        let area = Rectangle::new(Point::from((0, 0)), output_size.to_i32_round());
+        let cells = overview_grid_cells(area, windows.len(), overview.scroll_x);
+
+        // Front-to-back: dragged card renders first so it floats above all others.
+        if let Some(drag) = overview.drag {
+            if let (Some(window), Some(cell)) = (windows.get(drag.index), cells.get(drag.index)) {
+                let constrain = Rectangle::new(drag.loc, cell.size);
+                output_render_elements.extend(
+                    constrain_space_element(
+                        renderer,
+                        *window,
+                        constrain.loc,
+                        1.0,
+                        output_scale,
+                        constrain,
+                        constrain_behavior,
+                    )
+                    .map(OutputRenderElements::Preview),
+                );
+            }
+        }
+
+        // Remaining visible cards with top-right `×` force-kill badge above each card.
+        for (idx, (window, cell)) in windows.iter().zip(cells.iter()).enumerate() {
+            if overview.drag.is_some_and(|d| d.index == idx) {
+                continue;
+            }
+            if cell.loc.x + cell.size.w <= area.loc.x || cell.loc.x >= area.loc.x + area.size.w {
+                continue;
+            }
+            let btn_rect = overview_close_button_rect(*cell);
+            let is_hovered =
+                overview.drag.is_none() && btn_rect.to_f64().contains(overview.pointer_loc);
+            let btn_buf = if is_hovered {
+                overview.close_btn_hover
+            } else {
+                overview.close_btn_normal
+            };
+            if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                btn_rect.loc.to_physical_precise_round(output_scale),
+                btn_buf,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
+                output_render_elements.push(OutputRenderElements::Custom(
+                    CustomRenderElements::Memory(elem),
+                ));
+            }
+            output_render_elements.extend(
+                constrain_space_element(
+                    renderer,
+                    *window,
+                    cell.loc,
+                    1.0,
+                    output_scale,
+                    *cell,
+                    constrain_behavior,
+                )
+                .map(OutputRenderElements::Preview),
+            );
+        }
+
+        // Mission Control: draw 3x2 cards on top of the background wallpaper layer.
         let layer_map = layer_map_for_output(output);
         let bg_elements: Vec<_> = layer_map
             .layers_on(Layer::Background)
@@ -254,20 +391,18 @@ pub fn render_output<'a, 'd, R>(
     framebuffer: &'a mut R::Framebuffer<'_>,
     damage_tracker: &'d mut OutputDamageTracker,
     age: usize,
-    show_window_preview: bool,
-    overview_scroll_x: f64,
+    overview: OverviewRenderParams<'_>,
 ) -> Result<RenderOutputResult<'d>, OutputDamageTrackerError<R::Error>>
 where
     R: Renderer + ImportAll + ImportMem,
-    R::TextureId: Clone + 'static,
+    R::TextureId: Clone + Send + 'static,
 {
     let (elements, clear_color) = output_elements(
         output,
         space,
         custom_elements,
         renderer,
-        show_window_preview,
-        overview_scroll_x,
+        overview,
     );
     damage_tracker.render_output(renderer, framebuffer, age, &elements, clear_color)
 }
@@ -275,9 +410,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        overview_grid_cells, overview_max_scroll_x, OVERVIEW_GAP_X, OVERVIEW_GAP_Y,
+        overview_close_button_rect, overview_drop_target_index, overview_grid_cells,
+        overview_max_scroll_x, OVERVIEW_CLOSE_BTN_INSET, OVERVIEW_GAP_X, OVERVIEW_GAP_Y,
         OVERVIEW_MARGIN_X, OVERVIEW_MARGIN_Y, OVERVIEW_PER_PAGE,
     };
+    use crate::drawing::{create_overview_close_button_buffer, OVERVIEW_CLOSE_BTN_SIZE};
     use smithay::utils::{Logical, Point, Rectangle, Size};
 
     #[test]
@@ -322,5 +459,40 @@ mod tests {
                 assert_eq!(cells[3].loc.y - (cells[0].loc.y + cells[0].size.h), OVERVIEW_GAP_Y);
             }
         }
+    }
+
+    #[test]
+    fn overview_close_button_is_inside_top_right_of_card() {
+        let cell = Rectangle::<i32, Logical>::new(Point::from((48, 56)), Size::from((373, 328)));
+        let btn = overview_close_button_rect(cell);
+        assert_eq!(btn.size.w, OVERVIEW_CLOSE_BTN_SIZE);
+        assert_eq!(btn.size.h, OVERVIEW_CLOSE_BTN_SIZE);
+        assert_eq!(btn.loc.x + btn.size.w, cell.loc.x + cell.size.w - OVERVIEW_CLOSE_BTN_INSET);
+        assert_eq!(btn.loc.y, cell.loc.y + OVERVIEW_CLOSE_BTN_INSET);
+        assert!(cell.contains_rect(btn));
+    }
+
+    #[test]
+    fn overview_drop_target_index_maps_positions_to_expected_cells() {
+        let area = Rectangle::<i32, Logical>::new(Point::from((0, 0)), Size::from((1280, 800)));
+        assert_eq!(overview_drop_target_index(area, 0, 0.0, Point::from((10.0, 10.0))), None);
+
+        let cells = overview_grid_cells(area, 4, 0.0);
+        for (idx, cell) in cells.iter().enumerate() {
+            let center = Point::from((
+                cell.loc.x as f64 + cell.size.w as f64 * 0.5,
+                cell.loc.y as f64 + cell.size.h as f64 * 0.5,
+            ));
+            assert_eq!(overview_drop_target_index(area, 4, 0.0, center), Some(idx));
+        }
+
+        // Far outside the top-left corner should snap to cell 0.
+        assert_eq!(overview_drop_target_index(area, 4, 0.0, Point::from((0.0, 0.0))), Some(0));
+    }
+
+    #[test]
+    fn overview_close_button_buffer_builds() {
+        let _normal = create_overview_close_button_buffer(false);
+        let _hover = create_overview_close_button_buffer(true);
     }
 }

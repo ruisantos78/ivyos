@@ -1472,6 +1472,14 @@ impl IvyState<UdevData> {
                 buffer
             });
 
+        let overview_drag = self
+            .overview_drag
+            .as_ref()
+            .filter(|d| d.dragging)
+            .map(|d| crate::render::OverviewDragVisual {
+                index: d.origin_index,
+                loc: (d.current_pos - d.grab_offset).to_i32_round(),
+            });
         let result = render_surface(
             surface,
             &mut renderer,
@@ -1482,8 +1490,14 @@ impl IvyState<UdevData> {
             &mut self.backend_data.pointer_element,
             &self.dnd_icon,
             &mut self.cursor_status,
-            self.show_window_preview,
-            self.overview_scroll_x,
+            crate::render::OverviewRenderParams {
+                show_window_preview: self.show_window_preview,
+                scroll_x: self.overview_scroll_x,
+                pointer_loc: self.pointer.current_location(),
+                drag: overview_drag,
+                close_btn_normal: &self.overview_close_btn_normal,
+                close_btn_hover: &self.overview_close_btn_hover,
+            },
         );
         let reschedule = match result {
             Ok((has_rendered, states)) => {
@@ -1565,8 +1579,7 @@ fn render_surface<'a>(
     pointer_element: &mut PointerElement,
     dnd_icon: &Option<DndIcon>,
     cursor_status: &mut CursorImageStatus,
-    show_window_preview: bool,
-    overview_scroll_x: f64,
+    overview: crate::render::OverviewRenderParams<'_>,
 ) -> Result<(bool, RenderElementStates), SwapBuffersError> {
     let output_geometry = space.output_geometry(output).unwrap();
     let scale = Scale::from(output.current_scale().fractional_scale());
@@ -1648,8 +1661,7 @@ fn render_surface<'a>(
         space,
         custom_elements,
         renderer,
-        show_window_preview,
-        overview_scroll_x,
+        overview,
     );
 
     let frame_mode = if surface.disable_direct_scanout {
