@@ -20,7 +20,7 @@
       "settings": "foot -e nano ~/.config/ivy/config.toml",
       "reboot": "systemctl reboot",
       "poweroff": "systemctl poweroff",
-      "quit_ivy": "ivy ctl quit"
+      "quit_ivy": "ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real"
     }
   },
   "custom/app": {

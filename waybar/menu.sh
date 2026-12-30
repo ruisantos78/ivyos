@@ -18,10 +18,10 @@ choice=$(printf '%s\n' \
 
 case "$choice" in
     Terminal) foot >/dev/null 2>&1 & ;;
-    Spotlight) fuzzel >/dev/null 2>&1 & ;;
+    Spotlight) ivy-spotlight >/dev/null 2>&1 & ;;
     "Mission Control") ivy ctl toggle-overview ;;
     "Fechar aplicativo") ivy ctl close-focused ;;
-    "Sair do Ivy") ivy ctl quit ;;
+    "Sair do Ivy") ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real ;;
     Desligar) systemctl poweroff ;;
     Reiniciar) systemctl reboot ;;
 esac

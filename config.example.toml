@@ -27,11 +27,12 @@ gesture_fingers = 3          # dedos do swipe horizontal (3 ou 4)
 
 [apps]
 terminal = "foot"
-launcher = "fuzzel"          # Cmd+Space (Spotlight)
+launcher = "ivy-spotlight"  # Cmd+Space (Spotlight: Vicinae, fallback fuzzel)
 app_center = "ivy-launchpad" # F4 (Application Center / Launchpad)
 # Comandos ao iniciar (WAYLAND_DISPLAY já definido). Exemplos:
 autostart = [
   "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP",
+  "ivy-spotlight --daemon",
   "foot",
   "waybar -c ~/.config/ivy/waybar/config.jsonc -s ~/.config/ivy/waybar/style.css",
   "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
