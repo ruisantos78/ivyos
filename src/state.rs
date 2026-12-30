@@ -1166,8 +1166,28 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             "window minimize" => self.minimize_focused(),
             "window overview" => self.toggle_overview(),
             "window close" => self.close_focused(),
+            "reload-config" => self.reload_config(),
             other => warn!(cmd = other, "comando ctl desconhecido"),
         }
+    }
+
+    /// Reloads `~/.config/ivy/config.toml` (or the explicit `--config` path)
+    /// and applies keyboard, trackpad, and menu-bar visibility settings live.
+    pub fn reload_config(&mut self) {
+        let new_cfg = self.config.reload();
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            let kb = new_cfg.keyboard.clone();
+            if let Err(err) = keyboard.set_xkb_config(self, kb.xkb_config()) {
+                warn!(?err, "failed to reload xkb keyboard config");
+            }
+            keyboard.change_repeat_info(kb.repeat_rate, kb.repeat_delay);
+        }
+        self.backend_data.apply_trackpad_config(&new_cfg.trackpad);
+        self.config = new_cfg;
+        let pos = self.pointer.current_location();
+        self.update_menu_bar_visibility_at(pos);
+        self.map_active_focused();
+        info!("configuracao recarregada via ivy ctl");
     }
 
     pub fn update_physical_modifier(&mut self, keycode: Keycode, pressed: bool) {
@@ -1684,6 +1704,7 @@ pub trait Backend {
     fn reset_buffers(&mut self, output: &Output);
     fn early_import(&mut self, surface: &WlSurface);
     fn update_led_state(&mut self, led_state: LedState);
+    fn apply_trackpad_config(&mut self, _cfg: &crate::config::TrackpadConfig) {}
 }
 
 #[cfg(test)]

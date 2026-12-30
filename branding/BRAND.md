@@ -21,9 +21,10 @@ Guia de referência rápida da marca e paleta oficial do **Ivy OS**, baseado em 
 ## Elementos Gráficos
 
 - **Logotipo**: folha de hera verde (`#1B5E34`) envolvida por um arco orbital laranja (`#D35400`), acompanhada pelo wordmark **Ivy OS**. Há também versão circular/badge para ícones e avatares.
-- **Mascote**: pássaro *robin* (peito laranja, penas acinzentadas) usando uma bandana de folha verde.
+- **Mascote**: **Pamela** — pássaro *robin* (peito laranja, penas acinzentadas) usando uma bandana de folha verde (mesmo nome da assistente de IA do Ivy OS).
 - **Badges de tecnologia**: **Rust · Wayland · Arch Linux**.
 
 ## Arquivos
 
 - [`ivy-os-brand-sheet.jpg`](ivy-os-brand-sheet.jpg) — prancha oficial de identidade visual (logo, tipografia, mascote, badges e paleta).
+- [`ivy-os-wallpaper.jpg`](ivy-os-wallpaper.jpg) — wallpaper oficial do Ivy OS (2000×1125, mascote robin com bandana verde e logotipo sobre fundo escuro).

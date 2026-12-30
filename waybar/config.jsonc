@@ -17,7 +17,7 @@
     "menu": "on-click",
     "menu-file": "$HOME/.config/ivy/waybar/menu.xml",
     "menu-actions": {
-      "settings": "foot -e nano ~/.config/ivy/config.toml",
+      "settings": "sh -c 'command -v ivy-settings >/dev/null 2>&1 && ivy-settings || $HOME/.local/bin/ivy-settings'",
       "reboot": "systemctl reboot",
       "poweroff": "systemctl poweroff",
       "quit_ivy": "ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=System Settings
+Comment=Visual settings for Ivy OS and its companion apps
+Exec=ivy-settings
+Icon=ivy-settings
+Terminal=false
+Categories=Settings;System;
+Keywords=ivy;settings;preferences;config;wifi;bluetooth;keyboard;trackpad;wallpaper;pamela;
+StartupNotify=false

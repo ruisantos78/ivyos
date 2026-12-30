@@ -140,6 +140,7 @@ pub struct UdevData {
     pointer_image: crate::cursor::Cursor,
     debug_flags: DebugFlags,
     keyboards: Vec<smithay::reexports::input::Device>,
+    pointers: Vec<smithay::reexports::input::Device>,
 }
 
 impl UdevData {
@@ -211,6 +212,12 @@ impl Backend for UdevData {
             keyboard.led_update(led_state.into());
         }
     }
+
+    fn apply_trackpad_config(&mut self, cfg: &crate::config::TrackpadConfig) {
+        for device in self.pointers.iter_mut() {
+            apply_trackpad_config(device, cfg);
+        }
+    }
 }
 
 /// Aplica as preferências de trackpad do config.toml num device libinput
@@ -226,9 +233,11 @@ fn apply_trackpad_config(
     }
     let _ = device.config_tap_set_enabled(cfg.tap_to_click);
     let _ = device.config_scroll_set_natural_scroll_enabled(cfg.natural_scroll);
-    if cfg.clickfinger {
-        let _ = device.config_click_set_method(ClickMethod::Clickfinger);
-    }
+    let _ = device.config_click_set_method(if cfg.clickfinger {
+        ClickMethod::Clickfinger
+    } else {
+        ClickMethod::ButtonAreas
+    });
     let _ = device.config_middle_emulation_set_enabled(cfg.middle_emulation);
     let _ = device.config_dwt_set_enabled(cfg.disable_while_typing);
     let _ = device.config_accel_set_speed(cfg.speed);
@@ -287,6 +296,7 @@ pub fn run_udev(config: crate::config::Config) {
         fps_texture: None,
         debug_flags: DebugFlags::empty(),
         keyboards: Vec::new(),
+        pointers: Vec::new(),
     };
     let mut state = IvyState::init(display, event_loop.handle(), data, config);
 
@@ -319,6 +329,9 @@ pub fn run_udev(config: crate::config::Config) {
             let _dh = data.backend_data.dh.clone();
             if let InputEvent::DeviceAdded { device } = &mut event {
                 apply_trackpad_config(device, &data.config.trackpad);
+                if device.has_capability(DeviceCapability::Pointer) {
+                    data.backend_data.pointers.push(device.clone());
+                }
                 if device.has_capability(DeviceCapability::Keyboard) {
                     if let Some(led_state) = data.seat.get_keyboard().map(|keyboard| keyboard.led_state()) {
                         device.led_update(led_state.into());
@@ -326,6 +339,9 @@ pub fn run_udev(config: crate::config::Config) {
                     data.backend_data.keyboards.push(device.clone());
                 }
             } else if let InputEvent::DeviceRemoved { ref device } = event {
+                if device.has_capability(DeviceCapability::Pointer) {
+                    data.backend_data.pointers.retain(|item| item != device);
+                }
                 if device.has_capability(DeviceCapability::Keyboard) {
                     data.backend_data.keyboards.retain(|item| item != device);
                 }
