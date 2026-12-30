@@ -11,6 +11,7 @@ OUT_DIR     := target/release
 
 COMPANION_BINS := ivy-app-menu ivy-control-center ivy-launchpad ivy-network-menu ivy-settings ivy-wallpaper
 
+.DEFAULT_GOAL := help
 .PHONY: all build build-ivy apps install-user update update-all clean help
 
 all: build
