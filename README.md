@@ -1,123 +1,279 @@
-# Ivy — compositor Wayland estilo macOS no MacBookPro9,2
+# Ivy OS — macOS-Style Wayland Compositor for Vintage Macs
 
-Compositor Wayland em **Rust** sobre **Smithay 0.7** (`tty-udev` KMS/DRM +
-libinput + libseat), desenhado para o MacBook Pro 9,2 (13", Intel HD 4000
-1280×800): **todo app abre em tela cheia num Space**, e você navega entre
-Spaces/apps com **Cmd+setas**, **Cmd+Tab** e **swipe de 3 dedos** — igual ao
-macOS. Sem janelas flutuantes, sem bordas: o "desktop" é o app.
+**Ivy OS** is a fullscreen-only Wayland compositor written in **Rust** on top of
+[**Smithay 0.7**](https://github.com/Smithay/smithay) (`tty-udev` KMS/DRM +
+libinput + libseat), designed for the **MacBookPro9,2** (13", Intel HD 4000,
+1280×800) running Arch Linux.
 
-O shell visual (barra superior, launcher) fica com clientes layer-shell
-externos e configuráveis (**Waybar** + **fuzzel**, já incluídos em `waybar/`).
+Every application opens fullscreen in a **Space** (virtual desktop). You switch
+between Spaces and apps with **Cmd+arrows**, **Cmd+Tab**, and **3-finger
+trackpad swipes** — just like macOS. No floating chrome, no window borders:
+the app *is* the desktop.
 
-## Atalhos e gestos
+The visual shell combines **Waybar** (top menu bar with macOS-style autohide),
+**Spotlight** (Walker + Elephant / Vicinae / fuzzel), native GTK3/layer-shell
+companion apps (including **Settings**), the official wallpaper (`branding/`),
+and **Pamela** (Ivy's local AI command assistant — also the name of the robin
+mascot).
 
-| Ação | Teclado | Trackpad |
-|---|---|---|
-| Próximo/anterior Space | `Cmd+←/→` ou `Ctrl+←/→` | swipe 3 dedos ←/→ (com deslize) |
-| Mover app p/ Space vizinho | `Cmd+Shift+←/→` | — |
-| Trocar de app no Space | `Cmd+Tab` / `Cmd+Shift+Tab` | — |
-| Spotlight (launcher) | `Cmd+Space` | — |
-| Terminal novo | `Cmd+Return` | — |
-| Fechar app | `Cmd+Q` | — |
-| Minimizar (p/ "Dock" = pilha) | `Cmd+M` | — |
-| Mission Control (miniaturas) | `F3` (sem Fn chega como `XF86LaunchA`), `Ctrl+↑`, `Cmd+↑` | swipe 4 dedos ↑ |
-| Sair do Ivy | menu ♠ da barra (`Sair do Ivy`), `Ctrl+Alt+Backspace` | — |
-| Trocar de VT | `Ctrl+Alt+F1…F12` | — |
-| Brilho / volume / mídia | `Fn+F1/F2`, `Fn+F10…F12`, play | — |
+---
 
-`Cmd+W` por padrão **não** fecha a janela (vai para o app fechar a aba,
-como no macOS); ligue `behavior.close_on_cmd_w = true` no config se preferir.
+## Prerequisites (Arch Linux)
 
-A barra superior tem **autohide estilo fullscreen do macOS**: ela só
-aparece quando o mouse encosta no topo da tela (`behavior.autohide_menu_bar`,
-padrão `true`); fora isso, o app ocupa a tela inteira, na frente. O botão
-♠ abre o menu do Ivy (terminal, Spotlight, Mission Control, fechar app,
-sair, desligar/reiniciar) — as ações de compositor são enviadas por sinal
-ao processo do Ivy (`SIGUSR1`/`SIGUSR2`/`SIGTERM`).
-
-## Build
+Install all required build, compositor, companion app, audio, network, and
+desktop packages:
 
 ```sh
-# Arch: deps já necessárias
-sudo pacman -S rust git wayland wayland-protocols libinput seatd mesa \
-  libdrm libglvnd egl-wayland libxkbcommon pixman foot fuzzel waybar \
-  brightnessctl alsa-utils pkgconf \
-  pipewire pipewire-pulse wireplumber   # áudio: wpctl + módulo pulseaudio da barra
+# Compositor & build toolchain
+sudo pacman -S --needed \
+  rust git base-devel pkgconf \
+  wayland wayland-protocols libinput seatd \
+  mesa libdrm libglvnd egl-wayland libxkbcommon pixman \
+  gtk3 gtk-layer-shell glib2 json-glib librsvg \
+  foot waybar fuzzel brightnessctl playerctl alsa-utils \
+  pipewire pipewire-pulse wireplumber \
+  networkmanager bluez bluez-utils python
+```
+
+| Group | Packages | Purpose |
+| --- | --- | --- |
+| **Compositor & build** | `rust`, `git`, `base-devel`, `pkgconf`, `wayland`, `wayland-protocols`, `libinput`, `seatd`, `mesa`, `libdrm`, `libglvnd`, `egl-wayland`, `libxkbcommon`, `pixman` | Building and running the Rust/Smithay compositor on TTY/KMS |
+| **Native C companion apps** | `gtk3`, `gtk-layer-shell`, `glib2`, `json-glib`, `librsvg` | Compiling and running `ivy-settings`, `ivy-wallpaper`, `ivy-launchpad`, `ivy-control-center`, `ivy-network-menu`, `ivy-app-menu`, and SVG icons |
+| **Shell, media & scripts** | `foot`, `waybar`, `fuzzel`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python` | Terminal, top bar, fallback launcher, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pamela (`scripts/ivy-ai.py`) |
+
+> **Optional Spotlight backends (AUR):** `ivy-spotlight` prefers **Walker +
+> Elephant**, then **Vicinae**, and falls back to **fuzzel** automatically.
+
+### Required User Groups & Services
+
+```sh
+# Grant access to GPU, input devices, seat, and audio (log out and back in after)
+sudo usermod -aG video,input,seat,audio "$USER"
+
+# System services
+sudo systemctl enable --now seatd          # if not using logind
+sudo systemctl enable --now NetworkManager # Wi-Fi panel / nmcli
+sudo systemctl enable --now bluetooth      # Bluetooth panel / bluetoothctl
+
+# User audio stack (PipeWire)
 systemctl --user enable --now pipewire pipewire-pulse wireplumber
+```
 
-cargo build --release
-sudo install -m755 target/release/ivy /opt/ivy/ivy
-sudo ln -sf /opt/ivy/ivy /usr/local/bin/ivy   # roda com `ivy` de qualquer usuário
+---
 
+## Quick Start (Clone, Build & Install)
+
+```sh
+# 1. Clone the repository
+git clone https://git.rscs.pt/ruisantos/ivyos.git
+cd ivyos
+
+# 2. Build compositor + all companion apps, install for user, and sync /opt/ivy/
+make update-all
+
+# 3. Expose the launch wrapper on PATH as `ivy` (one-time setup)
+sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+
+# 4. Copy starter configuration files
 mkdir -p ~/.config/ivy/waybar
 cp config.example.toml ~/.config/ivy/config.toml
 cp waybar/config.jsonc waybar/style.css waybar/menu.sh ~/.config/ivy/waybar/
 chmod +x ~/.config/ivy/waybar/menu.sh
 ```
 
-Configuração em `~/.config/ivy/config.toml`: layout (`us`/`intl` padrão p/
-este MacBook), trackpad (tap-to-click, rolagem natural, clickfinger, DWT,
-velocidade), animação/gesto dos Spaces, terminal/launcher/autostart.
+Configuration lives in `~/.config/ivy/config.toml` (keyboard layout/variant,
+trackpad gestures/tap/natural scroll, Space animation timing, autostart apps,
+menu bar autohide, and dialog rules).
 
-## Rodar
+> Note: `make` with no arguments prints the help menu rather than starting a
+> build. See all targets below.
 
-Direto no TTY (requer libseat/logind ou seatd, e acesso a `/dev/dri` +
-`/dev/input` — grupos `video`/`input`/`seat`):
+---
+
+## Makefile Targets
+
+| Command | Description |
+| --- | --- |
+| `make` / `make help` | Show available targets (default target) |
+| `make build` / `make all` | Build the Ivy compositor (`cargo build --release`) and all C companion apps |
+| `make build-ivy` | Build only the Rust compositor (`cargo build --release`) |
+| `make apps` | Build all C companion apps in `tools/` into `target/release/` |
+| `make install-user` | Build apps and install binaries, scripts, icon, and `.desktop` file into `~/.local/bin/`, `~/bin/`, `~/.local/share/icons/`, and `~/.local/share/applications/` |
+| `make update` | Build apps, run `install-user`, and sync `/opt/ivy/` (compositor binaries if built, companion binaries, `ivy.sh`, official `wallpaper.jpg` if present) and the system Settings icon via `sudo install` |
+| `make update-all` | Rebuild the compositor (`cargo build --release`) and run `make update` |
+| `make clean` | Remove built companion app binaries from `target/release/` |
+
+---
+
+## Running Ivy
+
+### Directly on TTY (`--tty-udev`, default)
+
+Requires `seatd`/logind and membership in `video`, `input`, and `seat`:
 
 ```sh
-sudo systemctl enable --now seatd   # se não usar logind
-ivy                                  # --tty-udev é o padrão
+ivy                  # launches /opt/ivy/ivy.sh -> starts PipeWire, sets IVY_WALLPAPER, execs ivy
 ```
 
-Aninhado (dev, dentro de outra sessão gráfica — requer um compositor X11/Wayland hospedeiro):
+Or run directly from the repo checkout:
+
+```sh
+./scripts/ivy-launch.sh
+```
+
+All CLI arguments (including `ctl ...`, `--help`, and `--winit`) are forwarded
+directly to the `ivy` binary; `ctl` and `--help` skip audio/wallpaper setup.
+
+### Nested Development Session (`--winit`)
+
+Run Ivy inside an existing Wayland or X11 session:
 
 ```sh
 ivy --winit
 ```
 
-For starting a session with PipeWire audio and wallpaper (via `ivy-wallpaper` reading `IVY_WALLPAPER`), use `scripts/ivy-launch.sh`. All CLI arguments (including `ctl ...`, `--help`, and `--winit`) are forwarded directly to the `ivy` binary; `ctl` and help calls skip audio/wallpaper setup.
+### Compositor IPC (`ivy ctl`)
 
-Spotlight (`Cmd+Space`) invokes `ivy-spotlight`, which supports `IVY_SPOTLIGHT=walker|vicinae|fuzzel` with automatic order **Walker (+ Elephant)** → **Vicinae** → **fuzzel**. Reference configs for Walker + Elephant + **Pamela** (the local AI command assistant, `scripts/ivy-ai.py`, configured via `~/.config/ivy/ai.json` for any OpenAI-compatible endpoint) live in `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`: press `Enter` on **Ask Pamela** or type `@pamela <request>` / `$ <request>` to open `foot` immediately with live streamed reasoning (`thinking`), `Ctrl+C` abort, and explicit `[y/N]` confirmation before running any suggested command.
+Control a running Ivy session from a terminal, script, or companion app:
 
-By default, Ivy starts directly on the desktop (empty `apps.autostart` in defaults; example configs start `ivy-wallpaper`, `ivy-spotlight --daemon`, and `waybar`). Open a terminal anytime with `Cmd+Return`, Spotlight, or the top bar menu.
+- **Lifecycle & window management:** `ivy ctl quit`, `ivy ctl reload-config`,
+  `ivy ctl toggle-overview`, `ivy ctl close-focused`, `ivy ctl window minimize`,
+  `ivy ctl window toggle-fullscreen`
+- **App actions:** `edit undo|redo|cut|copy|paste|select-all|find`,
+  `file new-window|new-tab|reopen-tab|open|save|print|close-tab`,
+  `view zoom-in|zoom-out|zoom-reset|reload|devtools`
 
-## Arquitetura
+By default, Ivy starts directly on the desktop (empty `apps.autostart` in code
+defaults; `config.example.toml` starts `ivy-wallpaper`,
+`ivy-spotlight --daemon`, and `waybar`). Open a terminal anytime with
+`Cmd+Return`, Spotlight (`Cmd+Space`), or the top bar menu.
 
-Fork enxuto da arquitetura do **Anvil** (compositor-exemplo do Smithay),
-sem X11/XWayland/tablet/SSD, com WM próprio em `src/shell/`:
+---
 
-- `src/state.rs` — protocolos Wayland (xdg-shell, layer-shell, data-device,
-  presentation, fractional-scale, fifo, …) e estado global
-- `src/shell/mod.rs` — **Spaces**: pilha MRU por Space, só o app focado
-  mapeado (fullscreen); deslize animado entre Spaces; limpeza de Space vazio;
-  Mission Control; minimizar
-- `src/shell/xdg.rs` — todo toplevel novo entra fullscreen no Space ativo
-- `src/input_handler.rs` — atalhos macOS, gestos do trackpad (swipe 3 dedos
-  consumido pelo sistema com deslize ao vivo; pinch/hold vão p/ o app),
-  pointer relativo/absoluto, layer exclusiva (fuzzel) com precedência
-- `src/udev.rs` / `src/winit.rs` — backends TTY (DRM/KMS, GBM, dmabuf,
-  libinput, VT-switch) e winit; ambos compartilham estado/input/render
-- `src/render.rs` — Space + cursor + DnD + preview
+## Settings Module (`ivy-settings`) & Companion Apps
 
-Atalhos do sistema não são repassados ao app (o keypress é "suprimido" nos
-dois sentidos press/release), exceto se o app usar
-`keyboard_shortcuts_inhibit`.
+### Settings (`ivy-settings`)
+
+**Ivy Settings** (`tools/ivy-settings.c`) is an iPadOS-inspired visual settings
+application built with GTK3, `gio-unix-2.0`, and `json-glib-1.0`. Launch it from
+Spotlight, Launchpad, the top bar menu, or a terminal (`ivy-settings`).
+
+Key features:
+- **Instant startup splash screen** with branded gradient, high-contrast
+  light-silver gear icon (`resources/ivy-settings.svg`), spinner, and staged
+  initialization so the window paints immediately while config and hardware
+  status load (non-visible tabs refresh on demand).
+- **Live reload** via `ivy ctl reload-config` for compositor settings (keyboard,
+  trackpad, Spaces, menu bar autohide, shortcuts, dialog rules).
+- **High-contrast light-silver icon** (`resources/ivy-settings.svg`) designed to
+  stand out clearly on dark/black backgrounds.
+
+Settings panes (9 sections):
+
+| Pane | Controls |
+| --- | --- |
+| **Wi-Fi & Bluetooth** | Toggle radios and inspect status (`nmcli` / `bluetoothctl`) |
+| **Display & Sound** | Backlight brightness, volume/mute (PipeWire/`wpctl` with `pactl` fallback), GTK dark theme |
+| **Wallpaper** | Preview, pick custom JPG/PNG/WebP image (`~/.config/ivy/wallpaper.<ext>`), or reset to the Ivy brand gradient |
+| **Desktop & Spaces** | Menu bar autohide, macOS shortcuts, `Cmd+W` behavior, Space animation duration, gesture fingers/threshold, dialog rules |
+| **Keyboard** | XKB layout/variant, options (Caps→Ctrl, Alt/Super swap), repeat rate and delay |
+| **Trackpad** | Tap-to-click, natural scrolling, clickfinger, middle-click emulation, disable-while-typing, pointer speed |
+| **Apps & Startup** | Default terminal/launcher/control center, autostart list, and desktop app visibility |
+| **Pamela AI** | OpenAI-compatible base URL, API key (`~/.config/ivy/ai.json`, mode `0600`), model, skills, and dry-run |
+| **General** | About/system info (kernel, CPU, RAM), reload Waybar/config, quit, restart, and shutdown |
+
+### All Companion Apps & Scripts
+
+| Source | Installed Command | Purpose |
+| --- | --- | --- |
+| `tools/ivy-settings.c` | `ivy-settings` | Visual Settings app (top-level GTK3 window, splash screen, live reload) |
+| `tools/ivy-wallpaper.c` | `ivy-wallpaper` | Layer-shell background wallpaper client (`IVY_WALLPAPER` → `~/.config/ivy/wallpaper.*` → `/opt/ivy/wallpaper.jpg` → `/usr/share/ivy/wallpaper.jpg` → repo `branding/ivy-os-wallpaper.jpg` → brand gradient) |
+| `tools/ivy-launchpad.c` | `ivy-launchpad` | Fullscreen app launcher overlay |
+| `tools/ivy-control-center.c` | `ivy-control-center` | macOS-style Control Center / media panel |
+| `tools/ivy-network-menu.c` | `ivy-network-menu` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
+| `tools/ivy-app-menu.c` | `ivy-app-menu` | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
+| `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
+| `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|vicinae|fuzzel`, auto order: **Walker + Elephant** → **Vicinae** → **fuzzel**) |
+| `scripts/ivy-ai.py` | `ivy-ai` | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
+
+Reference configs for **Walker + Elephant + Pamela** live in
+`walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
+press `Enter` on **Ask Pamela** or type `@pamela <request>` / `$ <request>` to
+stream reasoning (`thinking`) live with `Ctrl+C` abort and explicit `[y/N]`
+confirmation before running any suggested command.
+
+---
+
+## Keyboard Shortcuts & Trackpad Gestures
+
+| Action | Keyboard | Trackpad |
+| --- | --- | --- |
+| Next / previous Space | `Cmd+←/→` or `Ctrl+←/→` | 3-finger swipe ←/→ (live slide) |
+| Move app to adjacent Space | `Cmd+Shift+←/→` | — |
+| Switch app in Space | `Cmd+Tab` / `Cmd+Shift+Tab` | — |
+| Spotlight (launcher) | `Cmd+Space` | — |
+| New terminal | `Cmd+Return` | — |
+| Close app | `Cmd+Q` | — |
+| Minimize (hide to Space stack) | `Cmd+M` | — |
+| Mission Control (overview) | `F3` (`XF86LaunchA`), `Ctrl+↑`, `Cmd+↑` | 4-finger swipe ↑ |
+| Quit Ivy | Top bar ♠ menu (`Quit Ivy`), `Ctrl+Alt+Backspace` | — |
+| Switch VT | `Ctrl+Alt+F1…F12` | — |
+| Brightness / volume / media | `Fn+F1/F2`, `Fn+F10…F12`, play | — |
+
+By default, `Cmd+W` is forwarded to the application to close a tab (matching
+macOS). Set `behavior.close_on_cmd_w = true` in `~/.config/ivy/config.toml` if
+you prefer it to close the window.
+
+The top bar uses **macOS-style fullscreen autohide**: it appears only when the
+pointer hits the top edge (`behavior.autohide_menu_bar = true`). Otherwise the
+focused app occupies the full screen. The ♠ button opens the Ivy menu
+(Terminal, Spotlight, Mission Control, Close app, Quit, Shut down/Restart).
+
+---
+
+## Architecture
+
+Lean fork of Smithay's **Anvil** architecture without X11/XWayland/tablet/SSD,
+with a custom fullscreen-only window manager in `src/shell/`:
+
+- `src/state.rs` — Wayland protocols (`xdg-shell`, `layer-shell`,
+  `data-device`, `presentation`, `fractional-scale`, `fifo`, …), IPC
+  (`ivy ctl`), signal handlers, and global state
+- `src/shell/mod.rs` — **Spaces**: per-Space MRU stack, only the focused app
+  mapped fullscreen; animated Space transitions; empty Space cleanup; Mission
+  Control; minimize; top bar autohide
+- `src/shell/xdg.rs` — every new toplevel enters fullscreen in the active Space
+- `src/input_handler.rs` — macOS shortcuts, trackpad gestures (3-finger swipe
+  consumed by the compositor with live drag; pinch/hold forwarded to apps),
+  pointer/keyboard handling, exclusive layer-shell focus precedence
+- `src/udev.rs` / `src/winit.rs` — TTY (DRM/KMS, GBM, dmabuf, libinput, VT
+  switching) and nested winit backends sharing state/input/render
+- `src/render.rs` — Space composition, cursor, DnD, and overview previews
+
+System shortcuts are suppressed on both press and release so apps never receive
+orphaned events, unless the client requests `keyboard_shortcuts_inhibit`.
+
+---
 
 ## Roadmap
 
-1. **XWayland** (feature `xwayland` no Cargo já preparada) p/ apps X11
-   (Thunar, Chrome antigo, Steam…).
-2. Protocolo `ext-workspace-v1` p/ a Waybar mostrar os Spaces (dots).
-3. Barra própria/SF Symbols, App Switcher visual (Cmd+Tab com ícones),
-   Mission Control com todos os Spaces e busca.
-4. Multi-output completo (Spaces por monitor), telas externas.
-5. Ícone do app no Dock/barra, Exposé por app (Cmd+↓).
+1. **XWayland** (`xwayland` Cargo feature already stubbed) for legacy X11 apps.
+2. `ext-workspace-v1` protocol so Waybar can display Space indicators.
+3. Custom bar / visual App Switcher (`Cmd+Tab` with icons) and searchable
+   multi-Space Mission Control.
+4. Full multi-output support (independent Spaces per monitor).
+5. Dock/bar app icons and per-app Exposé (`Cmd+↓`).
 
-## Troubleshooting (HD 4000)
+---
 
-- Tela preta no TTY: rode com `IVY_DISABLE_DIRECT_SCANOUT=1` uma vez p/
-  isolar scanout direto; confira `journalctl` e `dmesg`.
-- Sem permissão em `/dev/dri/card*`: `sudo usermod -aG video,input,seat $USER`
-  e relogue.
-- Trackpad sem gesto: confira se `libinput list-devices` mostra o
-  "Apple Internal Trackpad" com `Gesture` e se o `seatd`/logind o entrega.
+## Troubleshooting (Intel HD 4000)
+
+- **Black screen on TTY:** test with `IVY_DISABLE_DIRECT_SCANOUT=1` to isolate
+  direct scanout; inspect `journalctl` and `dmesg`.
+- **Permission denied on `/dev/dri/card*`:** run
+  `sudo usermod -aG video,input,seat "$USER"` and log in again.
+- **Trackpad gestures not firing:** verify `libinput list-devices` lists the
+  Apple Internal Trackpad with `Gesture` capability and that `seatd`/logind is
+  active.
+- **No audio or volume controls:** confirm
+  `systemctl --user status pipewire pipewire-pulse wireplumber` is active.
