@@ -12,7 +12,7 @@ OUT_DIR     := target/release
 COMPANION_BINS := ivy-app-menu ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-screenshot ivy-settings ivy-wallpaper
 
 .DEFAULT_GOAL := help
-.PHONY: all build build-ivy apps install-user install-boot update update-all clean help
+.PHONY: all build build-ivy apps install-user install-boot update update-all upgrade clean help
 
 all: build
 
@@ -151,6 +151,12 @@ install-boot: apps
 
 update-all: build-ivy update
 
+upgrade:
+	@git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "make upgrade: not a git checkout — update the sources manually instead"; exit 1; }
+	git checkout master
+	git pull --ff-only origin master
+	$(MAKE) update-all
+
 clean:
 	@for bin in $(COMPANION_BINS); do \
 		rm -f "$(OUT_DIR)/$$bin"; \
@@ -165,5 +171,6 @@ help:
 	@echo "  make install-boot  - Install silent boot, Plymouth 'ivy' theme, and greetd on TTY1 via sudo"
 	@echo "  make update        - Build apps, install for user, and sync $(OPT_DIR)/ + system icon via sudo"
 	@echo "  make update-all    - Rebuild compositor (cargo build --release) and run update"
+	@echo "  make upgrade       - Checkout master, fast-forward pull, then run update-all"
 	@echo "  make clean         - Remove built companion app binaries from $(OUT_DIR)/"
 	@echo "  make help          - Show this help message"
