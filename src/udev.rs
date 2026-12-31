@@ -832,7 +832,18 @@ impl IvyState<UdevData> {
                 // the primary device with no renderer at all
                 // (PrimaryGpuMissing). Secondary software devices still
                 // fall back to the primary GPU's renderer.
-                let is_primary = node.dev_id() == self.backend_data.primary_gpu.dev_id();
+                // NOTE: dev_id() is the raw dev_t, which differs between
+                // node types of the same GPU (card0 minor 0 vs renderD128
+                // minor 128), so compare after converting the primary GPU
+                // to this device's node type.
+                let is_primary = self
+                    .backend_data
+                    .primary_gpu
+                    .node_with_type(node.ty())
+                    .ok()
+                    .flatten()
+                    .map(|primary| primary == node)
+                    .unwrap_or_else(|| node.dev_id() == self.backend_data.primary_gpu.dev_id());
                 if !is_primary {
                     return Err(DeviceAddError::NoRenderNode);
                 }
