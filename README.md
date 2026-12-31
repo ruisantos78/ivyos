@@ -153,6 +153,7 @@ menu bar autohide, and dialog rules).
 | `make install-user` | Build apps and install binaries, scripts, icon, and `.desktop` file into `~/.local/bin/`, `~/bin/`, `~/.local/share/icons/`, and `~/.local/share/applications/` |
 | `make update` | Build apps, run `install-user`, and sync `/opt/ivy/` (compositor binaries if built, companion binaries, `ivy.sh`, official `wallpaper.jpg` if present) and the system Settings icon via `sudo install` |
 | `make update-all` | Rebuild the compositor (`cargo build --release`) and run `make update` |
+| `make upgrade` | Checkout `master`, fast-forward pull (`git pull --ff-only origin master`), then run `make update-all` |
 | `make clean` | Remove built companion app binaries from `target/release/` |
 
 ---
