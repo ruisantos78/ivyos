@@ -23,6 +23,8 @@ start_walker_services() {
         if ! pgrep -u "$(id -u)" -x elephant >/dev/null 2>&1; then
             "$elephant_bin" >/dev/null 2>&1 &
         fi
+    else
+        echo "ivy-spotlight: elephant not found; Elephant menus (e.g. Ask Pamela) will be unavailable — install elephant plus its menus provider from the AUR (elephant-menus)" >&2
     fi
     if ! pgrep -u "$(id -u)" -f 'walker.*--gapplication-service' >/dev/null 2>&1; then
         "$walker_bin" --gapplication-service >/dev/null 2>&1 &

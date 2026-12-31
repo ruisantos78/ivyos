@@ -83,3 +83,4 @@ Always check that no API key or secret appears in `git diff` before committing.
 - **HTTP 404**: Check `base_url` (should typically end in `/v1` or `/api/v1`) and verify `chat_completions_url()`.
 - **Model ignored / unexpected output**: Ensure the model ID is valid on the configured endpoint and check `parse_assistant_reply()` if the model emits `<think>` blocks or markdown fences.
 - **Walker/Elephant stale menu**: Restart `elephant` / `walker --gapplication-service` or re-run `ivy-spotlight --daemon`.
+- **"Ask Pamela" missing from Spotlight**: Elephant loads no Lua menus without the separate `elephant-menus` provider package (not bundled with the elephant core). Check with `elephant listproviders` — it must list `menus:ai`; if it only shows `desktopapplications`, install `elephant-menus` from the AUR and restart the elephant daemon (`pkill -x elephant; ivy-spotlight --daemon`). Verify with `elephant query "menus:ai;;10;false"`.

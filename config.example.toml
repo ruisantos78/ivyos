@@ -2,7 +2,7 @@
 # Sem este arquivo, os defaults abaixo entram em vigor.
 
 [keyboard]
-# MacBookPro9,2 US-Intl: layout "us" + variante "intl" (dead keys p/ acentos).
+# MacBook US-Intl: layout "us" + variante "intl" (dead keys p/ acentos).
 # ABNT2 seria: layout = "br", variant = "abnt2".
 layout = "us"
 variant = "intl"

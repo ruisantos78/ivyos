@@ -1,6 +1,6 @@
 //! Configuração do Ivy (`~/.config/ivy/config.toml`).
 //!
-//! Tudo tem default sensível para MacBookPro9,2 com teclado US-Intl:
+//! Tudo tem default sensível para MacBooks com teclado US-Intl:
 //! abrir sem arquivo já deve funcionar.
 
 use serde::Deserialize;

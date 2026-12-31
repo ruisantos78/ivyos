@@ -5,9 +5,9 @@ Guia para agentes (e humanos) que vão mexer neste repo. Leia antes de codar.
 ## O que é
 
 **Ivy** é um compositor Wayland em Rust sobre [Smithay](https://github.com/Smithay/smithay)
-(0.7.1, crates.io), feito para rodar **direto no TTY** (KMS/DRM + libinput +
-libseat) num **MacBookPro9,2** (13", Intel HD 4000 1280×800, teclado/trackpad
-Apple Internal, layout físico **US-Intl**) com Arch Linux rolling.
+(0.7.1, crates.io), desenvolvido em uma CPU **Ivy Bridge** e focado para rodar
+**direto no TTY** (KMS/DRM + libinput + libseat) em **MacBooks** (teclado/trackpad
+Apple Internal, layout padrão **US-Intl**) com Arch Linux rolling.
 
 Look & feel macOS, simplificado ao essencial:
 
