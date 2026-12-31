@@ -126,9 +126,10 @@ make update-all
 sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
 
 # 4. Copy starter configuration files
-mkdir -p ~/.config/ivy/waybar
+mkdir -p ~/.config/ivy/waybar ~/.config/fuzzel
 cp config.example.toml ~/.config/ivy/config.toml
 cp waybar/config.jsonc waybar/style.css waybar/menu.sh waybar/menu.xml ~/.config/ivy/waybar/
+cp fuzzel/fuzzel.ini ~/.config/fuzzel/fuzzel.ini
 chmod +x ~/.config/ivy/waybar/menu.sh
 ```
 
