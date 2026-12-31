@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Pamela — AI command assistant for Ivy (Walker/Elephant) on Arch Linux.
+"""Pamela — AI command assistant for Ivy (Walker/Elephant) on Linux.
 
 Queries an OpenAI-compatible chat completions endpoint configured via
 ~/.config/ivy/ai.json (or IVY_AI_URL / IVY_AI_API_KEY / IVY_AI_MODEL),
-asks for a single Arch Linux shell command + short explanation, and opens an
-interactive terminal prompt requiring explicit confirmation before running.
+asks for a single shell command for this distro + short explanation, and
+opens an interactive terminal prompt requiring explicit confirmation
+before running.
 """
 
 import json
@@ -65,23 +66,78 @@ def load_extra_skills() -> list[str]:
     return extras
 
 
+def detect_distro(os_release_path: str = "/etc/os-release") -> dict[str, str]:
+    """Identify the host distro from /etc/os-release (for the prompt)."""
+    info: dict[str, str] = {}
+    try:
+        with open(os_release_path, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                info[key.strip()] = value.strip().strip('"')
+    except OSError:
+        pass
+
+    distro_id = (info.get("ID") or "").lower()
+    id_like = (info.get("ID_LIKE") or "").lower().split()
+    pretty = info.get("PRETTY_NAME") or info.get("NAME") or "Linux"
+
+    if distro_id == "arch" or "arch" in id_like:
+        family = "arch"
+    elif distro_id in ("debian", "ubuntu") or "debian" in id_like or "ubuntu" in id_like:
+        family = "debian"
+    elif shutil.which("pacman") is not None:
+        family = "arch"
+    elif shutil.which("apt-get") is not None:
+        family = "debian"
+    else:
+        family = "unknown"
+    return {"id": distro_id, "pretty": pretty, "family": family}
+
+
 def build_system_prompt() -> str:
+    distro = detect_distro()
+    pretty = distro["pretty"]
+    if distro["family"] == "arch":
+        pkg_guidance = (
+            f"The system is {pretty} (Arch Linux). For packages, prefer official "
+            "pacman packages (e.g. `sudo pacman -S <pkg>`), or `yay -S <pkg>` "
+            "for AUR packages."
+        )
+    elif distro["family"] == "debian":
+        pkg_guidance = (
+            f"The system is {pretty} (Debian-based). NEVER suggest pacman, "
+            "yay, paru or AUR packages - they do not exist here. For packages "
+            "use apt with Debian package names (which often differ from Arch, "
+            "e.g. `network-manager`, `python3`, `fonts-dejavu-core`): "
+            "`sudo apt-get update && sudo apt-get install -y <pkg>`, search "
+            "with `apt-cache search <pkg>`, list installed packages with "
+            "`dpkg -l`. If a package is not in apt, suggest the vendor .deb "
+            "or building from source instead."
+        )
+    else:
+        pkg_guidance = (
+            f"The system is {pretty}. Use that distro's own package manager "
+            "and conventions; do not assume pacman/apt/yay specifics you "
+            "cannot support from the distro name."
+        )
     skills_block = "\n".join(IVY_SKILLS)
     extras = load_extra_skills()
     if extras:
         skills_block = skills_block + "\n\nAdditional user skills:\n" + "\n\n".join(extras)
     return (
-        "You are Pamela, the AI command assistant for Ivy (an Arch Linux + "
-        "macOS-style Wayland desktop). The user describes a task, Ivy action, or "
+        f"You are Pamela, the AI command assistant for Ivy (a macOS-style "
+        f"Wayland desktop on {pretty}). The user describes a task, Ivy action, or "
         "package to install/manage. Respond ONLY with a valid JSON object (no "
         "markdown fences, no extra prose) in this exact schema:\n"
-        '{"command": "<single safe bash command for Arch Linux / Ivy, or empty string if no command fits>", '
+        '{"command": "<single safe bash command for this system / Ivy, or empty string if no command fits>", '
         '"explanation": "<one short sentence explaining what it does>"}\n'
         "When the user asks to control Ivy or open an Ivy app, prefer the matching "
         "Ivy skill below:\n"
         f"{skills_block}\n"
-        "For Arch Linux packages, prefer official pacman packages (e.g. `sudo pacman -S <pkg>`), "
-        "or `yay -S <pkg>` for AUR packages. Never chain destructive commands."
+        f"{pkg_guidance} Never chain destructive commands."
     )
 
 

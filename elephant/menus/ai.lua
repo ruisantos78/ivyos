@@ -5,7 +5,7 @@ Cache = false
 FixedOrder = true
 MinScore = 0
 HideFromProviderlist = false
-Description = "Ask Pamela (AI command assistant) for Arch Linux commands"
+Description = "Ask Pamela (AI command assistant) for shell commands"
 SearchName = false
 
 Actions = {
