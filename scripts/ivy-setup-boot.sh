@@ -93,6 +93,15 @@ if [[ "$MODE" == "uninstall" ]]; then
     run_cmd rm -f /etc/ivy/greeter.toml
     restore_if_backed_up /etc/greetd/config.toml
     restore_if_backed_up /etc/mkinitcpio.conf
+    restore_if_backed_up /etc/kernel/cmdline
+    if [[ -d "$BACKUP_DIR" ]]; then
+        for bkp in "$BACKUP_DIR"/etc_mkinitcpio.d_*.preset; do
+            [[ -f "$bkp" ]] || continue
+            orig_name="${bkp##*/etc_mkinitcpio.d_}"
+            run_cmd cp -a "$bkp" "/etc/mkinitcpio.d/$orig_name"
+            log "Restored /etc/mkinitcpio.d/$orig_name"
+        done
+    fi
     restore_if_backed_up /boot/loader/loader.conf
     if [[ -d "$BACKUP_DIR" ]]; then
         for bkp in "$BACKUP_DIR"/boot_loader_entries_*.conf; do
@@ -128,6 +137,9 @@ run_cmd install -m644 "$REPO_ROOT/branding/ivy-avatar-pamela.png" "$OPT_DIR/avat
 if [[ -f "$REPO_ROOT/branding/ivy-wallpaper-gotham.png" ]]; then
     run_cmd install -m644 "$REPO_ROOT/branding/ivy-wallpaper-gotham.png" "$OPT_DIR/wallpaper-gotham.png"
 fi
+if [[ -f "$REPO_ROOT/branding/ivy-boot-splash.bmp" ]]; then
+    run_cmd install -m644 "$REPO_ROOT/branding/ivy-boot-splash.bmp" "$OPT_DIR/splash-ivy.bmp"
+fi
 
 log "3/8 Installing Plymouth theme 'ivy' into $PLYMOUTH_THEME_DIR..."
 run_cmd install -d "$PLYMOUTH_THEME_DIR"
@@ -140,11 +152,21 @@ run_cmd install -m644 "$REPO_ROOT/branding/ivy-boot-logo.png" "$PLYMOUTH_THEME_D
 log "4/8 Setting default Plymouth theme to 'ivy'..."
 run_cmd plymouth-set-default-theme ivy
 
-log "5/8 Updating /etc/mkinitcpio.conf (early KMS i915 + plymouth hook) and rebuilding initramfs..."
+log "5/8 Updating /etc/mkinitcpio.conf, UKI cmdline/splash (if present), and rebuilding initramfs..."
 backup_once /etc/mkinitcpio.conf
 if [[ "$DRY_RUN" -eq 1 ]]; then
     printf '[dry-run] Ensure i915 is in MODULES=(...) in /etc/mkinitcpio.conf\n'
     printf '[dry-run] Ensure plymouth is in HOOKS=(...) after kms (or udev) in /etc/mkinitcpio.conf\n'
+    if [[ -f /etc/kernel/cmdline ]]; then
+        printf '[dry-run] Backup /etc/kernel/cmdline and append missing flags: %s\n' "${BOOT_FLAGS[*]}"
+    fi
+    shopt -s nullglob
+    for preset in /etc/mkinitcpio.d/*.preset; do
+        if grep -qE '^[[:space:]]*default_uki=' "$preset"; then
+            printf '[dry-run] Backup %s and set default_options --splash %s/splash-ivy.bmp\n' "$preset" "$OPT_DIR"
+        fi
+    done
+    shopt -u nullglob
 else
     python3 - <<'PY'
 import pathlib, re
@@ -181,6 +203,56 @@ if n == 0:
 
 p.write_text(new_text)
 PY
+
+    if [[ -f /etc/kernel/cmdline ]]; then
+        backup_once /etc/kernel/cmdline
+        python3 - "${BOOT_FLAGS[@]}" <<'PY'
+import pathlib, sys
+p = pathlib.Path("/etc/kernel/cmdline")
+flags = sys.argv[1:]
+tokens = p.read_text().split()
+for f in flags:
+    if f not in tokens:
+        tokens.append(f)
+p.write_text(" ".join(tokens) + "\n")
+PY
+        log "Updated UKI kernel cmdline: /etc/kernel/cmdline"
+    fi
+
+    shopt -s nullglob
+    presets=(/etc/mkinitcpio.d/*.preset)
+    shopt -u nullglob
+    for preset in "${presets[@]}"; do
+        if grep -qE '^[[:space:]]*default_uki=' "$preset"; then
+            backup_once "$preset"
+            python3 - "$preset" "$OPT_DIR/splash-ivy.bmp" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+splash_path = sys.argv[2]
+text = p.read_text()
+
+def patch_options(match):
+    opts = match.group(1)
+    if re.search(r'--splash\s+\S+', opts):
+        opts = re.sub(r'--splash\s+\S+', f'--splash {splash_path}', opts)
+    else:
+        opts = (opts.strip() + f' --splash {splash_path}').strip()
+    return f'default_options="{opts}"'
+
+new_text, n = re.subn(r'^default_options="([^"]*)"', patch_options, text, count=1, flags=re.M)
+if n == 0:
+    new_text = re.sub(
+        r'^(default_uki=.*)$',
+        rf'\1\ndefault_options="--splash {splash_path}"',
+        text,
+        count=1,
+        flags=re.M,
+    )
+p.write_text(new_text)
+PY
+            log "Updated UKI preset splash: $preset -> $OPT_DIR/splash-ivy.bmp"
+        fi
+    done
 fi
 run_cmd mkinitcpio -P
 
@@ -234,7 +306,7 @@ PY
         updated_entries=$((updated_entries + 1))
     done
     if [[ "$updated_entries" -eq 0 ]]; then
-        log "Warning: no non-fallback systemd-boot entries found in /boot/loader/entries/."
+        log "Warning: no non-fallback systemd-boot entries found in /boot/loader/entries/ (UKI systems use /etc/kernel/cmdline instead)."
     fi
 fi
 

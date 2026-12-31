@@ -86,9 +86,21 @@ update: install-user
 		fi; \
 	done
 	$(SUDO) install -m755 scripts/ivy-launch.sh $(OPT_DIR)/ivy.sh
+	@if [ -f scripts/ivy-spotlight.sh ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-spotlight.sh $(OPT_DIR)/ivy-spotlight"; \
+		$(SUDO) install -m755 scripts/ivy-spotlight.sh "$(OPT_DIR)/ivy-spotlight"; \
+	fi
+	@if [ -f scripts/ivy-ai.py ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-ai.py $(OPT_DIR)/ivy-ai"; \
+		$(SUDO) install -m755 scripts/ivy-ai.py "$(OPT_DIR)/ivy-ai"; \
+	fi
 	@if [ -f scripts/ivy-greeter-session.sh ]; then \
 		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \
 		$(SUDO) install -m755 scripts/ivy-greeter-session.sh "$(OPT_DIR)/ivy-greeter-session"; \
+	fi
+	@if [ -f branding/ivy-boot-splash.bmp ]; then \
+		echo "$(SUDO) install -m644 branding/ivy-boot-splash.bmp $(OPT_DIR)/splash-ivy.bmp"; \
+		$(SUDO) install -m644 branding/ivy-boot-splash.bmp "$(OPT_DIR)/splash-ivy.bmp"; \
 	fi
 	@if [ -f branding/ivy-os-wallpaper.jpg ]; then \
 		echo "$(SUDO) install -m644 branding/ivy-os-wallpaper.jpg $(OPT_DIR)/wallpaper.jpg"; \
