@@ -1,7 +1,7 @@
 #!/bin/sh
 # Ivy Spotlight launcher:
-# Supports IVY_SPOTLIGHT=walker|vicinae|fuzzel; default auto-order is
-# Walker (with Elephant daemon) -> Vicinae -> fuzzel.
+# Supports IVY_SPOTLIGHT=walker|fuzzel; default auto-order is
+# Walker (with Elephant daemon) -> fuzzel.
 set -eu
 
 resolve_bin() {
@@ -29,28 +29,6 @@ start_walker_services() {
     fi
 }
 
-start_vicinae_server() {
-    vicinae_bin="$1"
-    if ! pgrep -u "$(id -u)" -f 'vicinae.*server' >/dev/null 2>&1; then
-        "$vicinae_bin" server >/dev/null 2>&1 &
-        return 0
-    fi
-    return 1
-}
-
-wait_for_vicinae_socket() {
-    sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/vicinae/vicinae.sock"
-    i=0
-    while [ "$i" -lt 20 ]; do
-        if [ -S "$sock" ]; then
-            return 0
-        fi
-        sleep 0.05
-        i=$((i + 1))
-    done
-    return 0
-}
-
 run_walker() {
     walker_bin="$1"
     mode="${2:-}"
@@ -59,19 +37,6 @@ run_walker() {
         exit 0
     fi
     exec "$walker_bin"
-}
-
-run_vicinae() {
-    vicinae_bin="$1"
-    mode="${2:-}"
-    if [ "$mode" = "--daemon" ]; then
-        start_vicinae_server "$vicinae_bin" || true
-        exit 0
-    fi
-    if start_vicinae_server "$vicinae_bin"; then
-        wait_for_vicinae_socket
-    fi
-    exec "$vicinae_bin" toggle
 }
 
 MODE="${1:-}"
@@ -83,11 +48,6 @@ case "$CHOICE" in
             run_walker "$WALKER_BIN" "$MODE"
         fi
         ;;
-    vicinae)
-        if VICINAE_BIN=$(resolve_bin vicinae); then
-            run_vicinae "$VICINAE_BIN" "$MODE"
-        fi
-        ;;
     fuzzel)
         [ "$MODE" = "--daemon" ] && exit 0
         exec fuzzel
@@ -95,9 +55,6 @@ case "$CHOICE" in
     *)
         if WALKER_BIN=$(resolve_bin walker); then
             run_walker "$WALKER_BIN" "$MODE"
-        fi
-        if VICINAE_BIN=$(resolve_bin vicinae); then
-            run_vicinae "$VICINAE_BIN" "$MODE"
         fi
         ;;
 esac

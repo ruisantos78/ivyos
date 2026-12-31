@@ -27,7 +27,7 @@ gesture_fingers = 3          # dedos do swipe horizontal (3 ou 4)
 
 [apps]
 terminal = "foot"
-launcher = "ivy-spotlight"  # Cmd+Space (Spotlight: Walker -> Vicinae -> fuzzel)
+launcher = "ivy-spotlight"  # Cmd+Space (Spotlight: Walker -> fuzzel)
 app_center = "ivy-launchpad" # F4 (Application Center / Launchpad)
 # Comandos ao iniciar (WAYLAND_DISPLAY já definido). Exemplos:
 autostart = [
