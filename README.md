@@ -112,7 +112,7 @@ sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
 # 4. Copy starter configuration files
 mkdir -p ~/.config/ivy/waybar
 cp config.example.toml ~/.config/ivy/config.toml
-cp waybar/config.jsonc waybar/style.css waybar/menu.sh ~/.config/ivy/waybar/
+cp waybar/config.jsonc waybar/style.css waybar/menu.sh waybar/menu.xml ~/.config/ivy/waybar/
 chmod +x ~/.config/ivy/waybar/menu.sh
 ```
 
@@ -229,7 +229,7 @@ Settings panes (9 sections):
 | `tools/ivy-app-menu.c` | `ivy-app-menu` | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
-| `scripts/ivy-ai.py` | `ivy-ai` | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
+| `scripts/ivy-ai.py` | `ivy-ai` (alias `pamela`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
 
 Reference configs for **Walker + Elephant + Pamela** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:

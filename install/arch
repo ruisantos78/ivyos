@@ -52,7 +52,7 @@ PACKAGES=(
   # Shell, media & scripts
   foot waybar fuzzel brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
-  networkmanager bluez bluez-utils python
+  networkmanager bluez bluez-utils python ttf-dejavu
 )
 
 usage() {
@@ -307,6 +307,7 @@ copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 6
 copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
 copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
 copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
+copy_config "$INSTALL_DIR/waybar/menu.xml"     "$HOME/.config/ivy/waybar/menu.xml" 644
 
 # ------------------------------------------------------------------- done
 if [ "$DRY_RUN" -eq 1 ]; then
