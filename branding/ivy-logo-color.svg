@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <mask id="ivy-arc-cutout">
+      <rect x="0" y="0" width="64" height="64" fill="white"/>
+      <!-- Negative-space halo separating the orbital arc from the leaf and veins -->
+      <path d="M10.4 36.6
+               C3.2 46.8 5.0 54.8 14.4 53.2
+               C27.2 51.0 43.4 38.6 51.8 25.2
+               C57.0 16.8 54.8 10.6 42.8 12.2
+               C50.8 12.2 52.8 17.0 47.2 24.8
+               C39.2 36.2 23.6 47.0 13.4 48.2
+               C7.6 48.9 7.6 42.8 11.4 37.2 Z"
+            fill="black" stroke="black" stroke-width="3.2" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+
+  <!-- Leaf + veins grouped so the orange orbital arc cleanly crosses in front -->
+  <g mask="url(#ivy-arc-cutout)">
+    <!-- 5-lobed ivy leaf with curved stem (Ivy Green #1B5E34) -->
+    <path fill="#1B5E34"
+          d="M32 5.2
+             L41.6 20.0
+             L44.2 23.4
+             L56.8 23.8
+             L51.0 35.6
+             L47.8 39.0
+             L49.8 49.6
+             L39.6 48.4
+             L34.0 45.2
+             C33.8 50.8 32.6 55.6 29.6 59.8
+             L26.2 57.6
+             C29.0 54.0 30.2 49.6 30.4 44.8
+             L24.4 48.4
+             L14.2 49.6
+             L16.2 39.0
+             L13.0 35.6
+             L7.2 23.8
+             L19.8 23.4
+             L22.4 20.0
+             Z"/>
+
+    <!-- Tapered radiating leaf veins (Aluminum Silver #D3D8DC) -->
+    <g fill="#D3D8DC">
+      <path d="M30.5 39.2 L32 16.8 L33.5 39.2 Z"/>
+      <path d="M31.0 38.5 L22.0 24.8 L32.6 37.2 Z"/>
+      <path d="M33.0 38.5 L42.0 24.8 L31.4 37.2 Z"/>
+      <path d="M30.6 40.6 L15.4 29.8 L32.2 38.8 Z"/>
+      <path d="M33.4 40.6 L48.6 29.8 L31.8 38.8 Z"/>
+    </g>
+  </g>
+
+  <!-- Tapered diagonal orbital swoosh (Rust Orange #D35400) -->
+  <path fill="#D35400"
+        d="M10.4 36.6
+           C3.2 46.8 5.0 54.8 14.4 53.2
+           C27.2 51.0 43.4 38.6 51.8 25.2
+           C57.0 16.8 54.8 10.6 42.8 12.2
+           C50.8 12.2 52.8 17.0 47.2 24.8
+           C39.2 36.2 23.6 47.0 13.4 48.2
+           C7.6 48.9 7.6 42.8 11.4 37.2
+           Z"/>
+</svg>
