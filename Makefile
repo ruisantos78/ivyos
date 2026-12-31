@@ -19,7 +19,25 @@ all: build
 build: build-ivy apps
 
 build-ivy:
-	cargo build --release
+	@# Prefer a rustup cargo in ~/.cargo/bin when its rustc is at least
+	@# as new as the one on PATH: the Debian installer puts Rust there
+	@# (apt rustc on Debian 12/13 is older than the locked deps need),
+	@# but --no-modify-path means interactive shells don't have it on
+	@# PATH, so a bare `cargo build` would pick the apt cargo and fail
+	@# with MSRV errors. On Arch rolling this is a no-op (same or newer
+	@# system cargo wins when it is newer).
+	@cargo_bin=cargo; \
+	 rustup_rustc="$(HOME)/.cargo/bin/rustc"; \
+	 if [ -x "$(HOME)/.cargo/bin/cargo" ] && [ -x "$$rustup_rustc" ]; then \
+		path_v=$$(rustc --version 2>/dev/null | awk '{print $$2}'); \
+		up_v=$$( $(HOME)/.cargo/bin/rustc --version 2>/dev/null | awk '{print $$2}'); \
+		newest=$$(printf '%s\n' "$$path_v" "$$up_v" | sort -V 2>/dev/null | tail -n 1); \
+		if [ -n "$$newest" ] && [ "$$newest" = "$$up_v" ]; then \
+			cargo_bin="$(HOME)/.cargo/bin/cargo"; \
+		fi; \
+	 fi; \
+	 echo "cargo: $$cargo_bin"; \
+	 $$cargo_bin build --release
 
 apps:
 	mkdir -p $(OUT_DIR)
