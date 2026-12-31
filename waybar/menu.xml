@@ -7,6 +7,19 @@
       </object>
     </child>
     <child>
+      <object class="GtkSeparatorMenuItem" id="sep_nav"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="app_launcher">
+        <property name="label">App Launcher  ⌘↓</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="mission_board">
+        <property name="label">Mission Board  ⌘↑</property>
+      </object>
+    </child>
+    <child>
       <object class="GtkSeparatorMenuItem" id="sep1"/>
     </child>
     <child>
