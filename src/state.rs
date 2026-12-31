@@ -352,6 +352,8 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub show_window_preview: bool,
     /// Horizontal scroll offset (logical px) for the 3x2 overview grid when > 6 windows.
     pub overview_scroll_x: f64,
+    /// Currently selected card index inside Mission Control for keyboard navigation.
+    pub overview_selected: Option<usize>,
     /// Active pointer press / drag state inside Mission Control.
     pub overview_drag: Option<OverviewDragState>,
     /// Pre-rendered `×` badge buffers for Mission Control cards (normal & hovered).
@@ -962,6 +964,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             clock,
             show_window_preview: false,
             overview_scroll_x: 0.0,
+            overview_selected: None,
             overview_drag: None,
             overview_close_btn_normal: crate::drawing::create_overview_close_button_buffer(false),
             overview_close_btn_hover: crate::drawing::create_overview_close_button_buffer(true),

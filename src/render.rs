@@ -5,12 +5,13 @@ use smithay::{
         damage::{Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult},
         element::{
             memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+            solid::SolidColorRenderElement,
             surface::WaylandSurfaceRenderElement,
             utils::{
                 ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, RelocateRenderElement,
                 RescaleRenderElement,
             },
-            AsRenderElements, Kind, RenderElement,
+            AsRenderElements, Id, Kind, RenderElement,
         },
         Color32F, ImportAll, ImportMem, Renderer,
     },
@@ -32,6 +33,7 @@ smithay::backend::renderer::element::render_elements! {
     Pointer=PointerRenderElement<R>,
     Surface=WaylandSurfaceRenderElement<R>,
     Memory=MemoryRenderBufferRenderElement<R>,
+    Solid=SolidColorRenderElement,
 }
 
 impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
@@ -40,6 +42,7 @@ impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
             Self::Pointer(arg0) => f.debug_tuple("Pointer").field(arg0).finish(),
             Self::Surface(arg0) => f.debug_tuple("Surface").field(arg0).finish(),
             Self::Memory(arg0) => f.debug_tuple("Memory").field(arg0).finish(),
+            Self::Solid(arg0) => f.debug_tuple("Solid").field(arg0).finish(),
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
@@ -72,7 +75,7 @@ pub const OVERVIEW_MARGIN_X: i32 = 48;
 pub const OVERVIEW_MARGIN_Y: i32 = 56;
 pub const OVERVIEW_GAP_X: i32 = 32;
 pub const OVERVIEW_GAP_Y: i32 = 32;
-pub const OVERVIEW_CLOSE_BTN_INSET: i32 = 8;
+pub const OVERVIEW_CLOSE_BTN_INSET: i32 = 6;
 
 /// Visual state for a card currently being dragged inside Mission Control.
 #[derive(Debug, Clone, Copy)]
@@ -85,17 +88,103 @@ pub struct OverviewDragVisual {
 pub struct OverviewRenderParams<'a> {
     pub show_window_preview: bool,
     pub scroll_x: f64,
+    pub selected: Option<usize>,
     pub pointer_loc: Point<f64, Logical>,
     pub drag: Option<OverviewDragVisual>,
     pub close_btn_normal: &'a MemoryRenderBuffer,
     pub close_btn_hover: &'a MemoryRenderBuffer,
 }
 
-/// Rectangle (logical px) for the top-right `×` force-kill button inside an overview card cell.
-pub fn overview_close_button_rect(cell: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+#[inline]
+fn overview_index_from_col_row(col: usize, row: usize) -> usize {
+    (col / OVERVIEW_COLS) * OVERVIEW_PER_PAGE + row * OVERVIEW_COLS + (col % OVERVIEW_COLS)
+}
+
+/// Move selection inside the paged 3x2 Mission Control grid by `(dx, dy)`.
+pub fn overview_grid_neighbor(idx: usize, count: usize, dx: i32, dy: i32) -> Option<usize> {
+    if idx >= count || count == 0 {
+        return None;
+    }
+    let page = idx / OVERVIEW_PER_PAGE;
+    let in_page = idx % OVERVIEW_PER_PAGE;
+    let col = page * OVERVIEW_COLS + (in_page % OVERVIEW_COLS);
+    let row = in_page / OVERVIEW_COLS;
+
+    if dx < 0 {
+        if col == 0 {
+            return None;
+        }
+        let target = overview_index_from_col_row(col - 1, row);
+        return (target < count).then_some(target);
+    }
+    if dx > 0 {
+        let target = overview_index_from_col_row(col + 1, row);
+        if target < count {
+            return Some(target);
+        }
+        if row == 1 {
+            let fallback = overview_index_from_col_row(col + 1, 0);
+            if fallback < count {
+                return Some(fallback);
+            }
+        }
+        return None;
+    }
+    if dy < 0 {
+        return (row == 1).then(|| overview_index_from_col_row(col, 0));
+    }
+    if dy > 0 && row == 0 {
+        let target = overview_index_from_col_row(col, 1);
+        return (target < count).then_some(target);
+    }
+    None
+}
+
+/// Compute target slot when reordering the selected card in Mission Control via `Cmd+Arrows`.
+/// Horizontal moves step linearly across row/page boundaries; vertical moves jump rows.
+pub fn overview_reorder_target(idx: usize, count: usize, dx: i32, dy: i32) -> Option<usize> {
+    if idx >= count || count <= 1 {
+        return None;
+    }
+    if dx < 0 {
+        return idx.checked_sub(1);
+    }
+    if dx > 0 {
+        return (idx + 1 < count).then_some(idx + 1);
+    }
+    if dy != 0 {
+        return overview_grid_neighbor(idx, count, 0, dy);
+    }
+    None
+}
+
+/// Rectangle (logical px) of the window thumbnail after `Fit` + `CENTER` scaling inside `cell`.
+pub fn overview_preview_rect(
+    cell: Rectangle<i32, Logical>,
+    window_size: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    if window_size.w <= 0 || window_size.h <= 0 || cell.size.w <= 0 || cell.size.h <= 0 {
+        return cell;
+    }
+    let scale = (cell.size.w as f64 / window_size.w as f64)
+        .min(cell.size.h as f64 / window_size.h as f64);
+    let scaled_w = window_size.w as f64 * scale;
+    let scaled_h = window_size.h as f64 * scale;
+    let fitted_w = scaled_w.round().clamp(1.0, cell.size.w as f64) as i32;
+    let fitted_h = scaled_h.round().clamp(1.0, cell.size.h as f64) as i32;
+    let left_offset = ((cell.size.w as f64 - scaled_w) * 0.5).round() as i32;
+    let top_offset = ((cell.size.h as f64 - scaled_h) * 0.5).round() as i32;
+    Rectangle::new(
+        Point::from((cell.loc.x + left_offset, cell.loc.y + top_offset)),
+        Size::from((fitted_w, fitted_h)),
+    )
+}
+
+/// Rectangle (logical px) for the top-right `×` force-kill button overlaid on an overview preview.
+pub fn overview_close_button_rect(preview: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
     let size = OVERVIEW_CLOSE_BTN_SIZE;
-    let x = cell.loc.x + cell.size.w - size - OVERVIEW_CLOSE_BTN_INSET;
-    let y = cell.loc.y + OVERVIEW_CLOSE_BTN_INSET;
+    let x = (preview.loc.x + preview.size.w - size - OVERVIEW_CLOSE_BTN_INSET).max(preview.loc.x);
+    let y = preview.loc.y + OVERVIEW_CLOSE_BTN_INSET;
     Rectangle::new(Point::from((x, y)), Size::from((size, size)))
 }
 
@@ -313,7 +402,8 @@ where
             if cell.loc.x + cell.size.w <= area.loc.x || cell.loc.x >= area.loc.x + area.size.w {
                 continue;
             }
-            let btn_rect = overview_close_button_rect(*cell);
+            let preview = overview_preview_rect(*cell, window.bbox().size);
+            let btn_rect = overview_close_button_rect(preview);
             let is_hovered =
                 overview.drag.is_none() && btn_rect.to_f64().contains(overview.pointer_loc);
             let btn_buf = if is_hovered {
@@ -334,6 +424,46 @@ where
                     CustomRenderElements::Memory(elem),
                 ));
             }
+            let is_selected = overview.selected == Some(idx);
+            if is_selected {
+                const BORDER_PX: i32 = 3;
+                let outer_x = preview.loc.x - BORDER_PX;
+                let outer_y = preview.loc.y - BORDER_PX;
+                let outer_w = preview.size.w + 2 * BORDER_PX;
+                let outer_h = preview.size.h + 2 * BORDER_PX;
+                let border_color = Color32F::new(0.04, 0.52, 1.0, 0.95);
+                let strips = [
+                    // Top
+                    Rectangle::new(Point::from((outer_x, outer_y)), Size::from((outer_w, BORDER_PX))),
+                    // Bottom
+                    Rectangle::new(
+                        Point::from((outer_x, outer_y + outer_h - BORDER_PX)),
+                        Size::from((outer_w, BORDER_PX)),
+                    ),
+                    // Left
+                    Rectangle::new(
+                        Point::from((outer_x, outer_y + BORDER_PX)),
+                        Size::from((BORDER_PX, (outer_h - 2 * BORDER_PX).max(0))),
+                    ),
+                    // Right
+                    Rectangle::new(
+                        Point::from((outer_x + outer_w - BORDER_PX, outer_y + BORDER_PX)),
+                        Size::from((BORDER_PX, (outer_h - 2 * BORDER_PX).max(0))),
+                    ),
+                ];
+                for strip in strips {
+                    let elem = SolidColorRenderElement::new(
+                        Id::new(),
+                        strip.to_physical_precise_round(output_scale),
+                        0,
+                        border_color,
+                        Kind::Unspecified,
+                    );
+                    output_render_elements.push(OutputRenderElements::Custom(
+                        CustomRenderElements::Solid(elem),
+                    ));
+                }
+            }
             output_render_elements.extend(
                 constrain_space_element(
                     renderer,
@@ -346,6 +476,19 @@ where
                 )
                 .map(OutputRenderElements::Preview),
             );
+            if is_selected {
+                let fill_color = Color32F::new(0.04, 0.52, 1.0, 0.12);
+                let elem = SolidColorRenderElement::new(
+                    Id::new(),
+                    preview.to_physical_precise_round(output_scale),
+                    0,
+                    fill_color,
+                    Kind::Unspecified,
+                );
+                output_render_elements.push(OutputRenderElements::Custom(
+                    CustomRenderElements::Solid(elem),
+                ));
+            }
         }
 
         // Mission Control: draw 3x2 cards on top of the background wallpaper layer.
@@ -411,7 +554,8 @@ where
 mod tests {
     use super::{
         overview_close_button_rect, overview_drop_target_index, overview_grid_cells,
-        overview_max_scroll_x, OVERVIEW_CLOSE_BTN_INSET, OVERVIEW_GAP_X, OVERVIEW_GAP_Y,
+        overview_grid_neighbor, overview_max_scroll_x, overview_preview_rect,
+        overview_reorder_target, OVERVIEW_CLOSE_BTN_INSET, OVERVIEW_GAP_X, OVERVIEW_GAP_Y,
         OVERVIEW_MARGIN_X, OVERVIEW_MARGIN_Y, OVERVIEW_PER_PAGE,
     };
     use crate::drawing::{create_overview_close_button_buffer, OVERVIEW_CLOSE_BTN_SIZE};
@@ -462,14 +606,37 @@ mod tests {
     }
 
     #[test]
-    fn overview_close_button_is_inside_top_right_of_card() {
+    fn overview_preview_rect_fits_window_inside_cell() {
         let cell = Rectangle::<i32, Logical>::new(Point::from((48, 56)), Size::from((373, 328)));
-        let btn = overview_close_button_rect(cell);
+
+        // 16:10 landscape window fills width and is vertically centered.
+        let landscape = overview_preview_rect(cell, Size::from((1280, 800)));
+        assert_eq!(landscape, Rectangle::new(Point::from((48, 103)), Size::from((373, 233))));
+
+        // Portrait window fills height and is horizontally centered.
+        let portrait = overview_preview_rect(cell, Size::from((600, 800)));
+        assert_eq!(portrait.size, Size::from((246, 328)));
+        assert_eq!(portrait.loc.y, cell.loc.y);
+        assert_eq!(portrait.loc.x, cell.loc.x + 64);
+
+        // Zero-sized window falls back to the outer cell.
+        assert_eq!(overview_preview_rect(cell, Size::from((0, 0))), cell);
+    }
+
+    #[test]
+    fn overview_close_button_is_inside_top_right_of_preview() {
+        let cell = Rectangle::<i32, Logical>::new(Point::from((48, 56)), Size::from((373, 328)));
+        let preview = overview_preview_rect(cell, Size::from((1280, 800)));
+        let btn = overview_close_button_rect(preview);
         assert_eq!(btn.size.w, OVERVIEW_CLOSE_BTN_SIZE);
         assert_eq!(btn.size.h, OVERVIEW_CLOSE_BTN_SIZE);
-        assert_eq!(btn.loc.x + btn.size.w, cell.loc.x + cell.size.w - OVERVIEW_CLOSE_BTN_INSET);
-        assert_eq!(btn.loc.y, cell.loc.y + OVERVIEW_CLOSE_BTN_INSET);
-        assert!(cell.contains_rect(btn));
+        assert_eq!(
+            btn.loc.x + btn.size.w,
+            preview.loc.x + preview.size.w - OVERVIEW_CLOSE_BTN_INSET
+        );
+        assert_eq!(btn.loc.y, preview.loc.y + OVERVIEW_CLOSE_BTN_INSET);
+        assert!(preview.contains_rect(btn));
+        assert!(btn.loc.y > cell.loc.y + OVERVIEW_CLOSE_BTN_INSET);
     }
 
     #[test]
@@ -494,5 +661,40 @@ mod tests {
     fn overview_close_button_buffer_builds() {
         let _normal = create_overview_close_button_buffer(false);
         let _hover = create_overview_close_button_buffer(true);
+    }
+
+    #[test]
+    fn overview_grid_neighbor_handles_single_and_multi_page_grids() {
+        assert_eq!(overview_grid_neighbor(0, 0, 1, 0), None);
+        assert_eq!(overview_grid_neighbor(0, 6, -1, 0), None);
+        assert_eq!(overview_grid_neighbor(0, 6, 0, -1), None);
+        assert_eq!(overview_grid_neighbor(0, 6, 1, 0), Some(1));
+        assert_eq!(overview_grid_neighbor(1, 6, 1, 0), Some(2));
+        assert_eq!(overview_grid_neighbor(2, 6, 1, 0), None);
+        assert_eq!(overview_grid_neighbor(0, 6, 0, 1), Some(3));
+        assert_eq!(overview_grid_neighbor(4, 6, 0, -1), Some(1));
+        assert_eq!(overview_grid_neighbor(4, 6, 0, 1), None);
+        assert_eq!(overview_grid_neighbor(5, 6, -1, 0), Some(4));
+
+        // 8 windows: page 0 has [0,1,2 / 3,4,5], page 1 has [6,7 / -,-]
+        assert_eq!(overview_grid_neighbor(2, 8, 1, 0), Some(6));
+        assert_eq!(overview_grid_neighbor(6, 8, -1, 0), Some(2));
+        assert_eq!(overview_grid_neighbor(5, 8, 1, 0), Some(6)); // row-1 fallback to page-2 row-0
+        assert_eq!(overview_grid_neighbor(6, 8, 1, 0), Some(7));
+        assert_eq!(overview_grid_neighbor(6, 8, 0, 1), None);
+    }
+
+    #[test]
+    fn overview_reorder_target_moves_linearly_horizontally_and_jumps_rows_vertically() {
+        assert_eq!(overview_reorder_target(0, 1, 1, 0), None);
+        assert_eq!(overview_reorder_target(0, 8, -1, 0), None);
+        assert_eq!(overview_reorder_target(0, 8, 1, 0), Some(1));
+        assert_eq!(overview_reorder_target(2, 8, 1, 0), Some(3));
+        assert_eq!(overview_reorder_target(5, 8, 1, 0), Some(6));
+        assert_eq!(overview_reorder_target(6, 8, -1, 0), Some(5));
+        assert_eq!(overview_reorder_target(7, 8, 1, 0), None);
+        assert_eq!(overview_reorder_target(1, 8, 0, 1), Some(4));
+        assert_eq!(overview_reorder_target(4, 8, 0, -1), Some(1));
+        assert_eq!(overview_reorder_target(6, 8, 0, 1), None);
     }
 }
