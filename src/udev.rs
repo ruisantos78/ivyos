@@ -263,7 +263,7 @@ pub fn run_udev(config: crate::config::Config) {
     /*
      * Initialize the compositor
      */
-    let primary_gpu = if let Ok(var) = std::env::var("IVY_DRM_DEVICE") {
+    let mut primary_gpu = if let Ok(var) = std::env::var("IVY_DRM_DEVICE") {
         DrmNode::from_path(var).expect("Invalid drm device path")
     } else {
         primary_gpu(session.seat())
@@ -421,6 +421,9 @@ pub fn run_udev(config: crate::config::Config) {
         // single_renderer(&primary_gpu) lookups below find it — on
         // hardware this is already the render node selected above.
         if let Some(render_node) = render_node {
+            // Both copies: the local one is used for the
+            // single_renderer/dmabuf-feedback setup just below.
+            primary_gpu = render_node;
             state.backend_data.primary_gpu = render_node;
         }
     }
