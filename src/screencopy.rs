@@ -447,6 +447,7 @@ pub fn fulfill_screencopies<R>(
             let overview_params = OverviewRenderParams {
                 show_window_preview: overview.show_window_preview,
                 scroll_x: overview.scroll_x,
+                selected: overview.selected,
                 pointer_loc: overview.pointer_loc,
                 drag: overview.drag,
                 close_btn_normal: overview.close_btn_normal,

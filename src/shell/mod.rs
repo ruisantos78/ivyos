@@ -1309,10 +1309,16 @@ impl<BackendData: Backend> IvyState<BackendData> {
             if remaining.is_empty() {
                 self.set_overview(false, false);
             } else {
+                self.overview_selected = Some(
+                    self.overview_selected
+                        .unwrap_or(0)
+                        .min(remaining.len() - 1),
+                );
                 let area = self.output_area();
                 let max_scroll = crate::render::overview_max_scroll_x(area, remaining.len());
                 self.overview_scroll_x = self.overview_scroll_x.clamp(0.0, max_scroll);
                 self.remap_overview_windows();
+                self.ensure_overview_selected_visible();
             }
         }
     }
@@ -1329,13 +1335,27 @@ impl<BackendData: Backend> IvyState<BackendData> {
             let windows = self.overview_windows();
             if windows.is_empty() {
                 self.show_window_preview = false;
+                self.overview_selected = None;
                 self.sync_close_button_watchers();
                 return;
             }
+            let target_win = self.focused_window().or_else(|| {
+                self.workspaces
+                    .get(self.active_workspace)
+                    .and_then(|ws| ws.windows.iter().rev().find(|w| w.alive()).cloned())
+            });
+            let initial_idx = target_win
+                .as_ref()
+                .and_then(|target| windows.iter().position(|w| same_window(w, target)))
+                .unwrap_or(0);
             self.show_window_preview = true;
+            self.overview_selected = Some(initial_idx);
+            self.set_keyboard_focus(None);
             self.remap_overview_windows();
+            self.ensure_overview_selected_visible();
         } else {
             self.show_window_preview = false;
+            self.overview_selected = None;
             self.map_active_focused();
             let focused = self.focused_window();
             self.set_keyboard_focus(focused.as_ref());
@@ -1396,6 +1416,85 @@ impl<BackendData: Backend> IvyState<BackendData> {
         let area = self.output_area();
         let max_scroll = crate::render::overview_max_scroll_x(area, count);
         self.overview_scroll_x = (self.overview_scroll_x + delta_x).clamp(0.0, max_scroll);
+    }
+
+    /// Ensure the keyboard-selected overview card is horizontally visible within the margins.
+    pub fn ensure_overview_selected_visible(&mut self) {
+        let count = self.overview_windows().len();
+        let Some(idx) = self.overview_selected else {
+            return;
+        };
+        if count == 0 || idx >= count {
+            return;
+        }
+        let area = self.output_area();
+        let cells = crate::render::overview_grid_cells(area, count, self.overview_scroll_x);
+        let Some(cell) = cells.get(idx) else {
+            return;
+        };
+        let left_bound = area.loc.x + crate::render::OVERVIEW_MARGIN_X;
+        let right_bound = area.loc.x + area.size.w - crate::render::OVERVIEW_MARGIN_X;
+        if cell.loc.x < left_bound {
+            self.overview_scroll_x -= (left_bound - cell.loc.x) as f64;
+        } else if cell.loc.x + cell.size.w > right_bound {
+            self.overview_scroll_x += (cell.loc.x + cell.size.w - right_bound) as f64;
+        }
+        let max_scroll = crate::render::overview_max_scroll_x(area, count);
+        self.overview_scroll_x = self.overview_scroll_x.clamp(0.0, max_scroll);
+    }
+
+    /// Move keyboard selection inside Mission Control by grid delta `(dx, dy)`.
+    pub fn select_overview_delta(&mut self, dx: i32, dy: i32) {
+        let count = self.overview_windows().len();
+        if count == 0 {
+            return;
+        }
+        let idx = self.overview_selected.unwrap_or(0).min(count - 1);
+        if let Some(next) = crate::render::overview_grid_neighbor(idx, count, dx, dy) {
+            self.overview_selected = Some(next);
+            self.ensure_overview_selected_visible();
+        }
+    }
+
+    /// Cycle keyboard selection linearly across Mission Control cards (`Tab` / `Shift+Tab`).
+    pub fn cycle_overview_selected(&mut self, step: i32) {
+        let count = self.overview_windows().len();
+        if count == 0 {
+            return;
+        }
+        let idx = self.overview_selected.unwrap_or(0).min(count - 1);
+        let next = (idx as i32 + step).rem_euclid(count as i32) as usize;
+        self.overview_selected = Some(next);
+        self.ensure_overview_selected_visible();
+    }
+
+    /// Reorder the selected Mission Control card/Space using `Cmd+Arrows`.
+    pub fn move_overview_selected(&mut self, dx: i32, dy: i32) {
+        let count = self.overview_windows().len();
+        if count <= 1 {
+            return;
+        }
+        let idx = self.overview_selected.unwrap_or(0).min(count - 1);
+        if let Some(target) = crate::render::overview_reorder_target(idx, count, dx, dy) {
+            self.reorder_overview_window(idx, target);
+            self.overview_selected = Some(target);
+            self.ensure_overview_selected_visible();
+        }
+    }
+
+    /// Exit Mission Control and activate the currently selected window/Space.
+    pub fn activate_overview_selected(&mut self) {
+        let windows = self.overview_windows();
+        let idx = self
+            .overview_selected
+            .unwrap_or(0)
+            .min(windows.len().saturating_sub(1));
+        if let Some(window) = windows.get(idx).cloned() {
+            self.set_overview(false, false);
+            self.activate_window(window);
+        } else {
+            self.set_overview(false, false);
+        }
     }
 
     pub fn restore_hidden_menu_layers(&mut self) {
@@ -1698,10 +1797,17 @@ impl<BackendData: Backend> IvyState<BackendData> {
         }
         if changed && self.transition.is_none() {
             if self.show_window_preview {
-                if self.overview_windows().is_empty() {
+                let remaining = self.overview_windows();
+                if remaining.is_empty() {
                     self.set_overview(false, false);
                 } else {
+                    self.overview_selected = Some(
+                        self.overview_selected
+                            .unwrap_or(0)
+                            .min(remaining.len() - 1),
+                    );
                     self.remap_overview_windows();
+                    self.ensure_overview_selected_visible();
                 }
             } else {
                 self.map_active_focused();

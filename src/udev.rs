@@ -1512,6 +1512,7 @@ impl IvyState<UdevData> {
             crate::render::OverviewRenderParams {
                 show_window_preview: self.show_window_preview,
                 scroll_x: self.overview_scroll_x,
+                selected: self.overview_selected,
                 pointer_loc: self.pointer.current_location(),
                 drag: overview_drag,
                 close_btn_normal: &self.overview_close_btn_normal,
@@ -1543,6 +1544,7 @@ impl IvyState<UdevData> {
                 crate::render::OverviewRenderParams {
                     show_window_preview: self.show_window_preview,
                     scroll_x: self.overview_scroll_x,
+                    selected: self.overview_selected,
                     pointer_loc: cursor_pos,
                     drag: overview_drag,
                     close_btn_normal: &self.overview_close_btn_normal,
