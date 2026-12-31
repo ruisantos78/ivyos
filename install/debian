@@ -1,0 +1,410 @@
+#!/usr/bin/env bash
+# Ivy OS installer for Debian-based systems (Debian 12+ / Ubuntu 24.04+).
+#
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash -s -- --dry-run
+#
+# Automates the "Prerequisites" + "Quick Start" sections of README.md,
+# with apt in place of pacman:
+#   1. apt-get update && apt-get install -y <build, compositor, shell,
+#      audio, network packages (Debian package names)>
+#      Smithay 0.7 needs rustc >= 1.80.1; when the distro rustc is older
+#      (e.g. Debian 12, Ubuntu 24.04) Rust is installed per-user via rustup.
+#   2. usermod -aG video,input,seat,audio "$USER"
+#   3. systemctl enable --now seatd NetworkManager bluetooth
+#      systemctl --user enable --now pipewire pipewire-pulse wireplumber
+#   4. git clone (or git pull --ff-only) into the install directory
+#   5. make update-all            (cargo build + install-user + sync /opt/ivy/)
+#   6. sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+#   7. Copy starter configs to ~/.config/ivy/ (existing files are kept
+#      unless --overwrite-config is given)
+#
+# Run it as your normal user, NOT as root: it uses sudo itself and
+# `make install-user` must install into your own $HOME.
+#
+# Environment overrides: IVY_REPO_URL, IVY_BRANCH, IVY_INSTALL_DIR.
+
+set -euo pipefail
+
+REPO_URL="${IVY_REPO_URL:-https://github.com/ruisantos78/ivyos.git}"
+BRANCH="${IVY_BRANCH:-master}"
+BRANCH_SET=0
+[ -n "${IVY_BRANCH:-}" ] && BRANCH_SET=1
+INSTALL_DIR="${IVY_INSTALL_DIR:-${HOME:-}/projects/ivyos}"
+
+DRY_RUN=0
+ASSUME_YES=0
+FORCE_OS=0
+SKIP_APT=0
+SKIP_RUSTUP=0
+SKIP_GROUPS=0
+SKIP_SERVICES=0
+SKIP_BUILD=0
+OVERWRITE_CONFIG=0
+
+# Keep prompts (sudo password, apt questions) working when this script
+# itself arrives on stdin via `curl | bash`: interactive commands are
+# redirected from /dev/tty instead of consuming the script stream.
+export GIT_TERMINAL_PROMPT=0
+# Non-interactive apt: no debconf questions, auto-restart services (needrestart).
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
+
+PACKAGES=(
+  # Compositor & build toolchain (Smithay system libs + -dev headers)
+  build-essential git rustc cargo pkg-config curl
+  libwayland-dev wayland-protocols libinput-dev seatd libseat-dev
+  libdrm-dev libgbm-dev libegl-dev libgl-dev libegl-wayland-dev libglvnd-dev
+  libxkbcommon-dev libpixman-1-dev libudev-dev
+  # Native C companion apps
+  libgtk-3-dev libgtk-layer-shell-dev libglib2.0-dev libjson-glib-dev librsvg2-dev
+  # Shell, media & scripts
+  foot waybar fuzzel brightnessctl playerctl alsa-utils
+  pipewire pipewire-pulse wireplumber
+  network-manager bluez python3
+)
+
+usage() {
+  cat <<'EOF'
+Ivy OS installer for Debian-based systems (Debian 12+ / Ubuntu 24.04+)
+
+Usage:
+  curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash -s -- [options]
+  ./install/debian [options]
+
+Options:
+  --dry-run            Print every command without executing anything
+  --yes, -y            Do not ask for confirmation (apt always runs with -y)
+  --branch NAME        Branch to clone/check out (default: master)
+  --repo-url URL       Repository URL (default: https://github.com/ruisantos78/ivyos.git)
+  --install-dir PATH   Checkout directory (default: ~/projects/ivyos)
+  --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
+  --skip-apt           Skip the apt-get update/install step (alias: --skip-pacman)
+  --skip-rustup        Do not install Rust via rustup when the distro rustc
+                       is older than 1.80.1 (the cargo build will then likely fail)
+  --skip-groups        Skip adding the user to video,input,seat,audio
+  --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
+  --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
+  --force-os           Continue even if /etc/os-release does not look Debian-based
+  -h, --help           Show this help
+
+Environment overrides: IVY_REPO_URL, IVY_BRANCH, IVY_INSTALL_DIR
+EOF
+}
+
+log()  { printf '[ivy-install] %s\n' "$*"; }
+warn() { printf '[ivy-install] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[ivy-install] ERROR: %s\n' "$*" >&2; exit 1; }
+
+print_cmd() {
+  printf '+'
+  printf ' %q' "$@"
+  printf '\n'
+}
+
+# Run a command, or only print it in dry-run mode.
+run() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd "$@"
+    return 0
+  fi
+  log "+ $*"
+  "$@"
+}
+
+# Run a command reading interactive input from /dev/tty, so that
+# `curl | bash` (stdin = this script) still works for sudo/apt prompts.
+run_tty() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd "$@"
+    return 0
+  fi
+  log "+ $*"
+  if [ -r /dev/tty ]; then
+    "$@" </dev/tty
+  else
+    "$@"
+  fi
+}
+
+# Like run/run_tty, but a failure is a warning, not fatal (optional
+# system services vary from machine to machine).
+run_warn() {
+  local tty="$1"; shift
+  if [ "$tty" -eq 1 ]; then
+    run_tty "$@" || warn "failed (continuing): $*"
+  else
+    run "$@" || warn "failed (continuing): $*"
+  fi
+}
+
+os_field() {
+  # os_field ID|VERSION_ID — read a field from /etc/os-release ("" if absent)
+  [ -r /etc/os-release ] || return 0
+  sed -n "s/^$1=//p" /etc/os-release | head -n 1 | tr -d '"'
+}
+
+is_debian_based() {
+  command -v apt-get >/dev/null 2>&1 || return 1
+  case " $(os_field ID) $(os_field ID_LIKE) " in
+    *" debian "*|*" ubuntu "*) return 0 ;;
+  esac
+  return 1
+}
+
+rust_version_ok() {
+  # Smithay 0.7.1 declares rust-version = 1.80.1
+  command -v rustc >/dev/null 2>&1 || return 1
+  local v major minor patch
+  v=$(rustc --version 2>/dev/null | sed -n 's/.*rustc \([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p')
+  [ -n "$v" ] || return 1
+  read -r major minor patch <<<"$v"
+  [ "$major" -gt 1 ] && return 0
+  [ "$major" -eq 1 ] && [ "$minor" -gt 80 ] && return 0
+  [ "$major" -eq 1 ] && [ "$minor" -eq 80 ] && [ "$patch" -ge 1 ] && return 0
+  return 1
+}
+
+ensure_rust() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "Checking rustc >= 1.80.1 (installing Rust per-user via rustup into ~/.cargo if the distro rustc is older)..."
+    print_cmd rustc --version
+    print_cmd curl -fsSL https://sh.rustup.rs -o "${TMPDIR:-/tmp}/ivy-rustup-init.sh"
+    print_cmd sh "${TMPDIR:-/tmp}/ivy-rustup-init.sh" -- -y --no-modify-path
+    return 0
+  fi
+  if rust_version_ok; then
+    log "rustc OK: $(rustc --version)"
+    return 0
+  fi
+  if [ "$SKIP_RUSTUP" -eq 1 ]; then
+    warn "rustc missing or older than 1.80.1 and --skip-rustup given; the cargo build will likely fail"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || die "curl not found (needed to install Rust via rustup); install curl or a newer rustc/cargo and re-run"
+  warn "distro rustc is missing or older than 1.80.1; installing Rust per-user via rustup into ~/.cargo (add ~/.cargo/bin to PATH or source ~/.cargo/env afterwards)"
+  local tmpdir
+  tmpdir=$(mktemp -d)
+  run curl -fsSL https://sh.rustup.rs -o "$tmpdir/rustup-init.sh"
+  run sh "$tmpdir/rustup-init.sh" -- -y --no-modify-path
+  rm -rf -- "$tmpdir"
+  export PATH="$HOME/.cargo/bin:$PATH"
+  hash -r 2>/dev/null || true
+  rust_version_ok || die "rustup installed but ~/.cargo/bin/cargo is still not usable; check ~/.cargo/env"
+  log "rustc (rustup): $(rustc --version)"
+}
+
+confirm() {
+  [ "$ASSUME_YES" -eq 1 ] && return 0
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  [ -r /dev/tty ] || die "no terminal available; re-run with --yes in non-interactive mode"
+  local answer=""
+  read -r -p "[ivy-install] Proceed with the installation described above? [y/N] " answer </dev/tty || die "aborted (no confirmation read from terminal)"
+  case "$answer" in
+    y|Y|yes|YES) ;;
+    *) die "aborted by user" ;;
+  esac
+}
+
+copy_config() {
+  # copy_config <src> <dst> <mode> — preserves existing files unless
+  # --overwrite-config was given (then a timestamped backup is made).
+  local src="$1" dst="$2" mode="$3"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd mkdir -p "$(dirname -- "$dst")"
+    print_cmd install -m"$mode" -- "$src" "$dst"
+    return 0
+  fi
+  [ -f "$src" ] || { warn "missing source file, skipping: $src"; return 0; }
+  run mkdir -p "$(dirname -- "$dst")"
+  if [ -e "$dst" ]; then
+    if cmp -s -- "$src" "$dst"; then
+      log "up to date: $dst"
+      return 0
+    fi
+    if [ "$OVERWRITE_CONFIG" -ne 1 ]; then
+      warn "keeping existing file (pass --overwrite-config to replace): $dst"
+      return 0
+    fi
+    local backup="${dst}.bak.$(date +%Y%m%d%H%M%S)"
+    run cp -p -- "$dst" "$backup"
+    log "backup of previous file: $backup"
+  fi
+  run install -m"$mode" -- "$src" "$dst"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --yes|-y) ASSUME_YES=1 ;;
+    --branch)
+      [ $# -ge 2 ] || die "--branch needs a value"
+      BRANCH="$2"; BRANCH_SET=1; shift ;;
+    --branch=*) BRANCH="${1#--branch=}"; BRANCH_SET=1 ;;
+    --repo-url)
+      [ $# -ge 2 ] || die "--repo-url needs a value"
+      REPO_URL="$2"; shift ;;
+    --repo-url=*) REPO_URL="${1#--repo-url=}" ;;
+    --install-dir)
+      [ $# -ge 2 ] || die "--install-dir needs a value"
+      INSTALL_DIR="$2"; shift ;;
+    --install-dir=*) INSTALL_DIR="${1#--install-dir=}" ;;
+    --overwrite-config) OVERWRITE_CONFIG=1 ;;
+    --skip-apt|--skip-pacman) SKIP_APT=1 ;;
+    --skip-rustup) SKIP_RUSTUP=1 ;;
+    --skip-groups) SKIP_GROUPS=1 ;;
+    --skip-services) SKIP_SERVICES=1 ;;
+    --skip-build) SKIP_BUILD=1 ;;
+    --force-os) FORCE_OS=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option: $1 (try --help)" ;;
+  esac
+  shift
+done
+
+[ -n "${HOME:-}" ] || die 'HOME is not set'
+case "$INSTALL_DIR" in
+  '~/'*) INSTALL_DIR="$HOME/${INSTALL_DIR#'~/'}" ;;
+esac
+
+# ---------------------------------------------------------------- checks
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+  die "run this as your normal user, not as root (it uses sudo itself, and 'make install-user' must target your \$HOME)"
+fi
+
+if ! is_debian_based; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    warn "not a Debian-based system (dry-run only, continuing simulation)"
+  elif [ "$FORCE_OS" -ne 1 ]; then
+    die "this installer targets Debian-based systems (apt-get not found or /etc/os-release is neither Debian nor Ubuntu); use --force-os to override"
+  else
+    warn "continuing without Debian check (--force-os)"
+  fi
+fi
+
+OS_ID="$(os_field ID)"
+OS_VERSION_ID="$(os_field VERSION_ID)"
+case "$OS_ID" in
+  debian)
+    OS_MAJOR="${OS_VERSION_ID%%.*}"
+    if [ -n "$OS_MAJOR" ] && [ "$OS_MAJOR" -lt 12 ] 2>/dev/null && [ "$FORCE_OS" -ne 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+      die "Debian $OS_VERSION_ID is older than 12 (untested package set); use --force-os to try anyway"
+    fi
+    ;;
+  ubuntu)
+    [ "$DRY_RUN" -eq 0 ] && case "${OS_VERSION_ID%%.*}" in
+      ''|2[4-9]*|[3-9][0-9]*) ;;
+      *) warn "Ubuntu $OS_VERSION_ID is older than 24.04 (untested); fuzzel/seatd availability may differ" ;;
+    esac
+    ;;
+esac
+
+if [ "$DRY_RUN" -eq 0 ]; then
+  command -v sudo >/dev/null 2>&1 || die "sudo not found; run 'su -c \"apt-get install -y sudo\"' once (and add yourself to the sudo group), or run the README steps manually"
+  command -v git >/dev/null 2>&1 || [ "$SKIP_APT" -eq 0 ] || die "git not found and apt step skipped; cannot clone the repository"
+fi
+
+CURRENT_USER="$(id -un)"
+
+log "Ivy OS installer"
+log "  repo:        $REPO_URL (branch: $BRANCH)"
+log "  install dir: $INSTALL_DIR"
+log "  user:        $CURRENT_USER"
+[ "$DRY_RUN" -eq 1 ] && log "  mode:        DRY RUN — nothing will be executed"
+
+confirm
+
+# ------------------------------------------------------------ 1. packages
+if [ "$SKIP_APT" -eq 1 ]; then
+  warn "skipping apt step (--skip-apt)"
+else
+  log "Installing packages with apt (this may take a while)..."
+  run_tty sudo apt-get update
+  run_tty sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+fi
+
+
+# --------------------------------------------------------------- 2. groups
+if [ "$SKIP_GROUPS" -eq 1 ]; then
+  warn "skipping group step (--skip-groups)"
+else
+  log "Adding $CURRENT_USER to video,input,seat,audio (log out and back in afterwards)..."
+  run_warn 0 sudo usermod -aG video,input,seat,audio "$CURRENT_USER"
+fi
+
+# ------------------------------------------------------------- 3. services
+if [ "$SKIP_SERVICES" -eq 1 ]; then
+  warn "skipping services step (--skip-services)"
+else
+  log "Enabling system services (seatd is only needed when not using logind)..."
+  run_warn 0 sudo systemctl enable --now seatd
+  run_warn 0 sudo systemctl enable --now NetworkManager
+  run_warn 0 sudo systemctl enable --now bluetooth
+  log "Enabling the user PipeWire audio stack..."
+  run_warn 0 systemctl --user enable --now pipewire pipewire-pulse wireplumber
+fi
+
+# ----------------------------------------------------------- 4. clone/update
+log "Fetching the Ivy sources into $INSTALL_DIR ..."
+if [ "$DRY_RUN" -eq 1 ]; then
+  if [ -d "$INSTALL_DIR/.git" ]; then
+    print_cmd git -C "$INSTALL_DIR" pull --ff-only
+  else
+    print_cmd git clone --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
+  fi
+elif [ -d "$INSTALL_DIR/.git" ]; then
+  if [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
+    warn "checkout at $INSTALL_DIR has local changes; skipping pull and building it as-is"
+  else
+    if [ "$BRANCH_SET" -eq 1 ]; then
+      run_tty git -C "$INSTALL_DIR" checkout "$BRANCH"
+    fi
+    run_tty git -C "$INSTALL_DIR" pull --ff-only
+  fi
+elif [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A -- "$INSTALL_DIR" 2>/dev/null)" ]; then
+  die "$INSTALL_DIR already exists and is not a git checkout; choose another --install-dir (nothing was deleted)"
+else
+  run mkdir -p "$(dirname -- "$INSTALL_DIR")"
+  run_tty git clone --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
+fi
+
+# -------------------------------------------------- 5. build + install (/opt/ivy)
+if [ "$SKIP_BUILD" -eq 1 ]; then
+  warn "skipping build step (--skip-build)"
+else
+  # Rust toolchain: Smithay 0.7.1 needs rustc >= 1.80.1 (Debian 13 ships
+  # 1.85; Debian 12 / Ubuntu 24.04 ship older rustc -> rustup fallback).
+  # A previously rustup-installed toolchain takes precedence over apt's.
+  if [ -x "$HOME/.cargo/bin/rustc" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  ensure_rust
+  log "Building the compositor and companion apps, installing for $CURRENT_USER and syncing /opt/ivy/ (make update-all)..."
+  run_tty make -C "$INSTALL_DIR" update-all
+
+  log "Exposing the launcher as 'ivy' on PATH..."
+  run_tty sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+fi
+
+# ------------------------------------------------------------- 6. configs
+log "Installing starter configuration into ~/.config/ivy/ ..."
+copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 644
+copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
+copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
+copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
+
+# ------------------------------------------------------------------- done
+if [ "$DRY_RUN" -eq 1 ]; then
+  log "Dry run complete — nothing was changed. Re-run without --dry-run to install."
+  exit 0
+fi
+
+cat <<EOF
+
+[ivy-install] Done. Next steps:
+  1. Log out and back in so the video/input/seat/audio groups take effect.
+  2. Start Ivy on the TTY:        ivy
+     ...or nested for testing:    ivy --winit
+  3. Config: ~/.config/ivy/config.toml  (existing files were preserved;
+     re-run with --overwrite-config to reset them to the shipped defaults)
+EOF
