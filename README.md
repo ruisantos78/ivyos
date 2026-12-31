@@ -1,9 +1,9 @@
-# Ivy OS — macOS-Style Wayland Compositor for Vintage Macs
+# Ivy OS — macOS-Style Wayland Compositor for MacBooks
 
 **Ivy OS** is a fullscreen-only Wayland compositor written in **Rust** on top of
 [**Smithay 0.7**](https://github.com/Smithay/smithay) (`tty-udev` KMS/DRM +
-libinput + libseat), designed for the **MacBookPro9,2** (13", Intel HD 4000,
-1280×800) running Arch Linux.
+libinput + libseat). Developed on an **Ivy Bridge** CPU, it is focused on
+providing a clean, macOS-inspired experience for **MacBooks** running Arch Linux.
 
 Every application opens fullscreen in a **Space** (virtual desktop). You switch
 between Spaces and apps with **Cmd+arrows**, **Cmd+Tab**, and **3-finger
@@ -20,50 +20,37 @@ mascot).
 
 ## One-Liner Installer (Arch Linux)
 
-On a fresh Arch install, run (as your normal user — the script uses `sudo`
-itself, do not run it as root):
+On a fresh Arch Linux install, run (as your normal user — the script uses `sudo`
+itself, do not run it as root). The script verifies that the host is an
+Arch-based distribution and aborts otherwise:
 
 ```sh
-curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash
+curl -fsSL https://ruisantos78.github.io/ivyos/install | bash
 ```
 
-This automates every step below: `pacman -Syu --needed` for all packages,
-user groups, `seatd`/`NetworkManager`/`bluetooth`/PipeWire services,
-`git clone` (or `git pull --ff-only` if already cloned), `make update-all`,
-the `/usr/local/bin/ivy` symlink, and the starter configs in
-`~/.config/ivy/`. Existing config files are kept unless you pass
-`--overwrite-config` (the old files are backed up to `*.bak.<timestamp>`).
-Log out and back in afterwards so the new group memberships take effect.
+This automates every step below: `pacman -Syu --needed` for official packages,
+AUR installation of **Walker + Elephant** (`walker-bin`/`walker`, `elephant`,
+`elephant-menus`, `elephant-desktopapplications`), user groups,
+`seatd`/`NetworkManager`/`bluetooth`/PipeWire services, `git clone` (or
+`git pull --ff-only` if already cloned), `make update-all`, the
+`/usr/local/bin/ivy` symlink, and the starter configs in `~/.config/ivy/`,
+`~/.config/fuzzel/`, `~/.config/walker/`, and `~/.config/elephant/`. Existing
+config files are kept unless you pass `--overwrite-config` (the old files are
+backed up to `*.bak.<timestamp>`). Log out and back in afterwards so the new
+group memberships take effect.
 
 Preview the commands first, or adjust the checkout:
 
 ```sh
-curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --dry-run
-curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --install-dir ~/ivyos --branch master
+curl -fsSL https://ruisantos78.github.io/ivyos/install | bash -s -- --dry-run
+curl -fsSL https://ruisantos78.github.io/ivyos/install | bash -s -- --install-dir ~/ivyos --branch master
 ```
 
 > The installer clones `https://github.com/ruisantos78/ivyos.git`, and the
 > `github.io` URL is published by `.github/workflows/pages.yml` (GitHub
-> Pages, source: GitHub Actions), which deploys only `install/arch` and
-> `install/debian` to `/install/...` on every push to `master`. Until the
-> first deployment,
-> the same script is available raw from GitHub:
-> `curl -fsSL https://raw.githubusercontent.com/ruisantos78/ivyos/master/install/arch | bash`
-
-On Debian-based systems (Debian 12+ / Ubuntu 24.04+) use the apt variant
-instead — same groups, services, clone, build, and config steps, with
-Debian package names via `apt-get`:
-
-```sh
-curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash
-```
-
-The locked dependencies need `rustc >= 1.86.0` (`calloop 0.14.5`,
-`wayland-protocols 0.32.13`; Smithay itself only needs 1.80.1), which is
-newer than the apt rustc in Debian 12/13 (1.63/1.85) and Ubuntu 24.04, so
-the Debian installer detects the older rustc and installs Rust per-user
-via [rustup](https://rustup.rs) into `~/.cargo` instead (skip with
-`--skip-rustup`).
+> Pages, source: GitHub Actions), which deploys only `install` to `/install`
+> on every push to `master`. The same script is also available raw from GitHub:
+> `curl -fsSL https://raw.githubusercontent.com/ruisantos78/ivyos/master/install | bash`
 
 The manual steps below do exactly the same thing, step by step.
 
@@ -71,29 +58,32 @@ The manual steps below do exactly the same thing, step by step.
 
 ## Prerequisites (Arch Linux)
 
-Install all required build, compositor, companion app, audio, network, and
-desktop packages:
+Install all required build, compositor, companion app, Spotlight, screenshot,
+audio, network, and desktop packages:
 
 ```sh
-# Compositor & build toolchain
+# Official repositories
 sudo pacman -S --needed \
   rust git base-devel pkgconf \
   wayland wayland-protocols libinput seatd \
   mesa libdrm libglvnd egl-wayland libxkbcommon pixman \
   gtk3 gtk-layer-shell glib2 json-glib librsvg \
-  foot waybar fuzzel brightnessctl playerctl alsa-utils \
+  gtk4 gtk4-layer-shell poppler-glib \
+  foot waybar fuzzel grim slurp wl-clipboard libnotify \
+  brightnessctl playerctl alsa-utils \
   pipewire pipewire-pulse wireplumber \
-  networkmanager bluez bluez-utils python
+  networkmanager bluez bluez-utils python ttf-dejavu
+
+# Spotlight backend (AUR — Walker + Elephant; ivy-spotlight falls back to fuzzel if omitted)
+yay -S --needed elephant elephant-menus elephant-desktopapplications walker-bin
 ```
 
 | Group | Packages | Purpose |
 | --- | --- | --- |
 | **Compositor & build** | `rust`, `git`, `base-devel`, `pkgconf`, `wayland`, `wayland-protocols`, `libinput`, `seatd`, `mesa`, `libdrm`, `libglvnd`, `egl-wayland`, `libxkbcommon`, `pixman` | Building and running the Rust/Smithay compositor on TTY/KMS |
-| **Native C companion apps** | `gtk3`, `gtk-layer-shell`, `glib2`, `json-glib`, `librsvg` | Compiling and running `ivy-settings`, `ivy-wallpaper`, `ivy-launchpad`, `ivy-control-center`, `ivy-network-menu`, `ivy-app-menu`, and SVG icons |
-| **Shell, media & scripts** | `foot`, `waybar`, `fuzzel`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python` | Terminal, top bar, fallback launcher, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pamela (`scripts/ivy-ai.py`) |
-
-> **Optional Spotlight backend (AUR):** `ivy-spotlight` prefers **Walker +
-> Elephant**, and falls back to **fuzzel** automatically.
+| **Native C companion apps** | `gtk3`, `gtk-layer-shell`, `glib2`, `json-glib`, `librsvg` | Compiling and running `ivy-settings`, `ivy-wallpaper`, `ivy-launchpad`, `ivy-control-center`, `ivy-network-menu`, `ivy-app-menu`, `ivy-screenshot`, and SVG icons |
+| **Spotlight (Walker + Elephant)** | `gtk4`, `gtk4-layer-shell`, `poppler-glib`, plus AUR `walker-bin` (or `walker`), `elephant`, `elephant-menus`, `elephant-desktopapplications` | Spotlight launcher with Pamela AI (`Ask Pamela`, `@pamela`, `$`); falls back to `fuzzel` if unavailable |
+| **Shell, screenshot, media & scripts** | `foot`, `waybar`, `fuzzel`, `grim`, `slurp`, `wl-clipboard`, `libnotify`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python`, `ttf-dejavu` | Terminal, top bar, fallback launcher, screenshots, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pamela (`scripts/ivy-ai.py`) |
 
 ### Required User Groups & Services
 
@@ -126,10 +116,13 @@ make update-all
 sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
 
 # 4. Copy starter configuration files
-mkdir -p ~/.config/ivy/waybar ~/.config/fuzzel
+mkdir -p ~/.config/ivy/waybar ~/.config/fuzzel ~/.config/walker ~/.config/elephant/menus
 cp config.example.toml ~/.config/ivy/config.toml
 cp waybar/config.jsonc waybar/style.css waybar/menu.sh waybar/menu.xml ~/.config/ivy/waybar/
 cp fuzzel/fuzzel.ini ~/.config/fuzzel/fuzzel.ini
+cp walker/config.toml ~/.config/walker/config.toml
+cp elephant/elephant.toml ~/.config/elephant/elephant.toml
+cp elephant/menus/ai.lua ~/.config/elephant/menus/ai.lua
 chmod +x ~/.config/ivy/waybar/menu.sh
 ```
 
