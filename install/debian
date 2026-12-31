@@ -176,7 +176,7 @@ ensure_rust() {
     log "Checking rustc >= 1.86.0 (installing Rust per-user via rustup into ~/.cargo if the distro rustc is older)..."
     print_cmd rustc --version
     print_cmd curl -fsSL https://sh.rustup.rs -o "${TMPDIR:-/tmp}/ivy-rustup-init.sh"
-    print_cmd sh "${TMPDIR:-/tmp}/ivy-rustup-init.sh" -- -y --no-modify-path
+    print_cmd sh "${TMPDIR:-/tmp}/ivy-rustup-init.sh" -y --no-modify-path
     return 0
   fi
   if rust_version_ok; then
@@ -192,7 +192,10 @@ ensure_rust() {
   local tmpdir
   tmpdir=$(mktemp -d)
   run curl -fsSL https://sh.rustup.rs -o "$tmpdir/rustup-init.sh"
-  run sh "$tmpdir/rustup-init.sh" -- -y --no-modify-path
+  # NOTE: no "--" before -y here: rustup-init would treat everything
+  # after -- as positional EXE arguments and reject -y. Passing the
+  # file to sh directly means $@ already starts at -y.
+  run sh "$tmpdir/rustup-init.sh" -y --no-modify-path
   rm -rf -- "$tmpdir"
   export PATH="$HOME/.cargo/bin:$PATH"
   hash -r 2>/dev/null || true
