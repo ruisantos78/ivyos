@@ -75,7 +75,7 @@ pub const OVERVIEW_MARGIN_X: i32 = 48;
 pub const OVERVIEW_MARGIN_Y: i32 = 56;
 pub const OVERVIEW_GAP_X: i32 = 32;
 pub const OVERVIEW_GAP_Y: i32 = 32;
-pub const OVERVIEW_CLOSE_BTN_INSET: i32 = 8;
+pub const OVERVIEW_CLOSE_BTN_INSET: i32 = 6;
 
 /// Visual state for a card currently being dragged inside Mission Control.
 #[derive(Debug, Clone, Copy)]
@@ -158,11 +158,33 @@ pub fn overview_reorder_target(idx: usize, count: usize, dx: i32, dy: i32) -> Op
     None
 }
 
-/// Rectangle (logical px) for the top-right `×` force-kill button inside an overview card cell.
-pub fn overview_close_button_rect(cell: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+/// Rectangle (logical px) of the window thumbnail after `Fit` + `CENTER` scaling inside `cell`.
+pub fn overview_preview_rect(
+    cell: Rectangle<i32, Logical>,
+    window_size: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    if window_size.w <= 0 || window_size.h <= 0 || cell.size.w <= 0 || cell.size.h <= 0 {
+        return cell;
+    }
+    let scale = (cell.size.w as f64 / window_size.w as f64)
+        .min(cell.size.h as f64 / window_size.h as f64);
+    let scaled_w = window_size.w as f64 * scale;
+    let scaled_h = window_size.h as f64 * scale;
+    let fitted_w = scaled_w.round().clamp(1.0, cell.size.w as f64) as i32;
+    let fitted_h = scaled_h.round().clamp(1.0, cell.size.h as f64) as i32;
+    let left_offset = ((cell.size.w as f64 - scaled_w) * 0.5).round() as i32;
+    let top_offset = ((cell.size.h as f64 - scaled_h) * 0.5).round() as i32;
+    Rectangle::new(
+        Point::from((cell.loc.x + left_offset, cell.loc.y + top_offset)),
+        Size::from((fitted_w, fitted_h)),
+    )
+}
+
+/// Rectangle (logical px) for the top-right `×` force-kill button overlaid on an overview preview.
+pub fn overview_close_button_rect(preview: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
     let size = OVERVIEW_CLOSE_BTN_SIZE;
-    let x = cell.loc.x + cell.size.w - size - OVERVIEW_CLOSE_BTN_INSET;
-    let y = cell.loc.y + OVERVIEW_CLOSE_BTN_INSET;
+    let x = (preview.loc.x + preview.size.w - size - OVERVIEW_CLOSE_BTN_INSET).max(preview.loc.x);
+    let y = preview.loc.y + OVERVIEW_CLOSE_BTN_INSET;
     Rectangle::new(Point::from((x, y)), Size::from((size, size)))
 }
 
@@ -380,7 +402,8 @@ where
             if cell.loc.x + cell.size.w <= area.loc.x || cell.loc.x >= area.loc.x + area.size.w {
                 continue;
             }
-            let btn_rect = overview_close_button_rect(*cell);
+            let preview = overview_preview_rect(*cell, window.bbox().size);
+            let btn_rect = overview_close_button_rect(preview);
             let is_hovered =
                 overview.drag.is_none() && btn_rect.to_f64().contains(overview.pointer_loc);
             let btn_buf = if is_hovered {
@@ -404,11 +427,10 @@ where
             let is_selected = overview.selected == Some(idx);
             if is_selected {
                 const BORDER_PX: i32 = 3;
-                const PAD_PX: i32 = 3;
-                let outer_x = cell.loc.x - PAD_PX - BORDER_PX;
-                let outer_y = cell.loc.y - PAD_PX - BORDER_PX;
-                let outer_w = cell.size.w + 2 * (PAD_PX + BORDER_PX);
-                let outer_h = cell.size.h + 2 * (PAD_PX + BORDER_PX);
+                let outer_x = preview.loc.x - BORDER_PX;
+                let outer_y = preview.loc.y - BORDER_PX;
+                let outer_w = preview.size.w + 2 * BORDER_PX;
+                let outer_h = preview.size.h + 2 * BORDER_PX;
                 let border_color = Color32F::new(0.04, 0.52, 1.0, 0.95);
                 let strips = [
                     // Top
@@ -458,7 +480,7 @@ where
                 let fill_color = Color32F::new(0.04, 0.52, 1.0, 0.12);
                 let elem = SolidColorRenderElement::new(
                     Id::new(),
-                    cell.to_physical_precise_round(output_scale),
+                    preview.to_physical_precise_round(output_scale),
                     0,
                     fill_color,
                     Kind::Unspecified,
@@ -532,9 +554,9 @@ where
 mod tests {
     use super::{
         overview_close_button_rect, overview_drop_target_index, overview_grid_cells,
-        overview_grid_neighbor, overview_max_scroll_x, overview_reorder_target,
-        OVERVIEW_CLOSE_BTN_INSET, OVERVIEW_GAP_X, OVERVIEW_GAP_Y, OVERVIEW_MARGIN_X,
-        OVERVIEW_MARGIN_Y, OVERVIEW_PER_PAGE,
+        overview_grid_neighbor, overview_max_scroll_x, overview_preview_rect,
+        overview_reorder_target, OVERVIEW_CLOSE_BTN_INSET, OVERVIEW_GAP_X, OVERVIEW_GAP_Y,
+        OVERVIEW_MARGIN_X, OVERVIEW_MARGIN_Y, OVERVIEW_PER_PAGE,
     };
     use crate::drawing::{create_overview_close_button_buffer, OVERVIEW_CLOSE_BTN_SIZE};
     use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -584,14 +606,37 @@ mod tests {
     }
 
     #[test]
-    fn overview_close_button_is_inside_top_right_of_card() {
+    fn overview_preview_rect_fits_window_inside_cell() {
         let cell = Rectangle::<i32, Logical>::new(Point::from((48, 56)), Size::from((373, 328)));
-        let btn = overview_close_button_rect(cell);
+
+        // 16:10 landscape window fills width and is vertically centered.
+        let landscape = overview_preview_rect(cell, Size::from((1280, 800)));
+        assert_eq!(landscape, Rectangle::new(Point::from((48, 103)), Size::from((373, 233))));
+
+        // Portrait window fills height and is horizontally centered.
+        let portrait = overview_preview_rect(cell, Size::from((600, 800)));
+        assert_eq!(portrait.size, Size::from((246, 328)));
+        assert_eq!(portrait.loc.y, cell.loc.y);
+        assert_eq!(portrait.loc.x, cell.loc.x + 64);
+
+        // Zero-sized window falls back to the outer cell.
+        assert_eq!(overview_preview_rect(cell, Size::from((0, 0))), cell);
+    }
+
+    #[test]
+    fn overview_close_button_is_inside_top_right_of_preview() {
+        let cell = Rectangle::<i32, Logical>::new(Point::from((48, 56)), Size::from((373, 328)));
+        let preview = overview_preview_rect(cell, Size::from((1280, 800)));
+        let btn = overview_close_button_rect(preview);
         assert_eq!(btn.size.w, OVERVIEW_CLOSE_BTN_SIZE);
         assert_eq!(btn.size.h, OVERVIEW_CLOSE_BTN_SIZE);
-        assert_eq!(btn.loc.x + btn.size.w, cell.loc.x + cell.size.w - OVERVIEW_CLOSE_BTN_INSET);
-        assert_eq!(btn.loc.y, cell.loc.y + OVERVIEW_CLOSE_BTN_INSET);
-        assert!(cell.contains_rect(btn));
+        assert_eq!(
+            btn.loc.x + btn.size.w,
+            preview.loc.x + preview.size.w - OVERVIEW_CLOSE_BTN_INSET
+        );
+        assert_eq!(btn.loc.y, preview.loc.y + OVERVIEW_CLOSE_BTN_INSET);
+        assert!(preview.contains_rect(btn));
+        assert!(btn.loc.y > cell.loc.y + OVERVIEW_CLOSE_BTN_INSET);
     }
 
     #[test]

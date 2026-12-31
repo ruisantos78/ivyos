@@ -551,12 +551,15 @@ impl<BackendData: Backend> IvyState<BackendData> {
             .into_iter()
             .zip(cells)
             .enumerate()
-            .find(|(_, (_, cell))| cell.to_f64().contains(pos))
-            .map(|(idx, (window, cell))| {
-                let hit_close = crate::render::overview_close_button_rect(cell)
-                    .to_f64()
-                    .contains(pos);
-                (idx, cell, window.clone(), hit_close)
+            .find_map(|(idx, (window, cell))| {
+                let preview = crate::render::overview_preview_rect(cell, window.bbox().size);
+                let btn_rect = crate::render::overview_close_button_rect(preview);
+                let hit_close = btn_rect.to_f64().contains(pos);
+                if hit_close || preview.to_f64().contains(pos) {
+                    Some((idx, cell, window.clone(), hit_close))
+                } else {
+                    None
+                }
             })
     }
 
