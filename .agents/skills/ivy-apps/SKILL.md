@@ -17,7 +17,7 @@ All native UI helpers are built with **GTK3** (`gtk+-3.0`) and **gtk-layer-shell
 | `tools/ivy-control-center.c` | `ivy-control-center` | `-lm` | macOS-style Control Center / media panel |
 | `tools/ivy-launchpad.c` | `ivy-launchpad` | `gio-unix-2.0` | Fullscreen app launcher overlay |
 | `tools/ivy-network-menu.c` | `ivy-network-menu` | `gio-unix-2.0` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
-| `tools/ivy-screenshot.c` | `ivy-screenshot` | — | macOS-style screenshot toolbar & CLI (`--full`, `--area`, `--delay`, `--cursor`, `--output`) via `grim`/`slurp` |
+| `tools/ivy-screenshot.c` | `ivy-screenshot` | `-lm` | macOS-style screenshot toolbar & CLI (`--full`, `--area`, `--delay`, `--cursor`, `--no-sound`, `--output`) via `grim`/`slurp` with shutter sound |
 | `tools/ivy-settings.c` | `ivy-settings` | `gio-unix-2.0 json-glib-1.0` | iPadOS-style visual Settings app (top-level window, no layer-shell) |
 | `tools/ivy-wallpaper.c` | `ivy-wallpaper` | `-lm` | Background layer-shell wallpaper client (`IVY_WALLPAPER` or arg; brand gradient fallback) |
 
@@ -37,7 +37,7 @@ gcc -O2 -Wall -Wextra tools/ivy-network-menu.c -o target/release/ivy-network-men
     $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
 
 gcc -O2 -Wall -Wextra tools/ivy-screenshot.c -o target/release/ivy-screenshot \
-    $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
+    $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
 
 gcc -O2 -Wall -Wextra tools/ivy-settings.c -o target/release/ivy-settings \
     $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0 json-glib-1.0)

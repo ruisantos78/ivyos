@@ -5,7 +5,7 @@
  *
  * Build:
  *   gcc -O2 -Wall -Wextra tools/ivy-screenshot.c -o target/release/ivy-screenshot \
- *       $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
+ *       $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
  */
 
 #define _GNU_SOURCE
@@ -16,7 +16,9 @@
 #include <glib-unix.h>
 #include <gtk-layer-shell.h>
 #include <gtk/gtk.h>
+#include <math.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +39,7 @@ typedef struct {
     GtkWidget *cursor_btn;
     int delay_sec;
     gboolean include_cursor;
+    gboolean no_sound;
     char *output_path;
     CaptureMode pending_mode;
     gboolean should_capture;
@@ -133,6 +136,7 @@ static void print_usage(FILE *out) {
             "  --area, area       Select a region with slurp and capture it\n"
             "  --delay <sec>      Wait <sec> seconds before capturing (0-30)\n"
             "  --cursor           Include the mouse cursor in the capture\n"
+            "  --no-sound         Disable the camera shutter sound effect\n"
             "  --output <path>    Save PNG to <path> instead of ~/Pictures/Screenshots/\n"
             "  -h, --help         Show this help message\n"
             "\n"
@@ -162,6 +166,203 @@ static char *resolve_output_path(const char *explicit_path) {
     char *full = g_build_filename(dir, name, NULL);
     g_free(dir);
     return full;
+}
+
+static uint32_t xorshift32(uint32_t *state) {
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void write_le16(uint8_t *dst, uint16_t v) {
+    dst[0] = (uint8_t)(v & 0xffu);
+    dst[1] = (uint8_t)((v >> 8) & 0xffu);
+}
+
+static void write_le32(uint8_t *dst, uint32_t v) {
+    dst[0] = (uint8_t)(v & 0xffu);
+    dst[1] = (uint8_t)((v >> 8) & 0xffu);
+    dst[2] = (uint8_t)((v >> 16) & 0xffu);
+    dst[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+static char *shutter_cache_path(void) {
+    const char *runtime_dir = g_get_user_runtime_dir();
+    if (runtime_dir && *runtime_dir) {
+        return g_build_filename(runtime_dir, "ivy-shutter.wav", NULL);
+    }
+    return g_strdup_printf("/tmp/ivy-shutter-%lu.wav", (unsigned long)getuid());
+}
+
+static gboolean generate_shutter_wav(const char *path) {
+    const uint32_t sample_rate = 44100;
+    const uint32_t num_samples = (sample_rate * 145) / 1000; /* ~145 ms */
+    const uint32_t data_bytes = num_samples * 2;
+    const uint32_t file_bytes = 44 + data_bytes;
+
+    uint8_t *buf = g_malloc(file_bytes);
+    memcpy(buf + 0, "RIFF", 4);
+    write_le32(buf + 4, 36 + data_bytes);
+    memcpy(buf + 8, "WAVE", 4);
+    memcpy(buf + 12, "fmt ", 4);
+    write_le32(buf + 16, 16);              /* PCM chunk size */
+    write_le16(buf + 20, 1);               /* PCM format */
+    write_le16(buf + 22, 1);               /* mono */
+    write_le32(buf + 24, sample_rate);     /* sample rate */
+    write_le32(buf + 28, sample_rate * 2); /* byte rate */
+    write_le16(buf + 32, 2);               /* block align */
+    write_le16(buf + 34, 16);              /* bits per sample */
+    memcpy(buf + 36, "data", 4);
+    write_le32(buf + 40, data_bytes);
+
+    uint32_t rng = 0x9e3779b9u;
+    double prev_n1 = 0.0;
+    double prev_n2 = 0.0;
+    const double two_pi = 6.28318530717958647692;
+
+    for (uint32_t i = 0; i < num_samples; i++) {
+        double t = (double)i / (double)sample_rate;
+        double sample = 0.0;
+
+        /* Stage 1 (0-35 ms): crisp initial shutter release click. */
+        if (t <= 0.045) {
+            double attack = t < 0.0012 ? (t / 0.0012) : 1.0;
+            double env_noise = attack * exp(-t / 0.0045);
+            double env_metal = attack * exp(-t / 0.0075);
+            double env_body = attack * exp(-t / 0.0110);
+
+            double raw_n = ((double)(xorshift32(&rng) & 0xffffu) / 32767.5) - 1.0;
+            double hp = raw_n - 0.85 * prev_n1;
+            prev_n1 = raw_n;
+
+            double metal = 0.55 * sin(two_pi * 1850.0 * t) + 0.45 * sin(two_pi * 3400.0 * t);
+            double body = sin(two_pi * 210.0 * t);
+
+            sample += 0.65 * env_noise * hp + 0.30 * env_metal * metal + 0.28 * env_body * body;
+        }
+
+        /* Stage 2 (50-125 ms): slightly softer, deeper curtain/mirror return click. */
+        if (t >= 0.050 && t <= 0.135) {
+            double ts = t - 0.050;
+            double attack = ts < 0.0015 ? (ts / 0.0015) : 1.0;
+            double env_noise = attack * exp(-ts / 0.0065);
+            double env_metal = attack * exp(-ts / 0.0110);
+            double env_body = attack * exp(-ts / 0.0160);
+
+            double raw_n = ((double)(xorshift32(&rng) & 0xffffu) / 32767.5) - 1.0;
+            double hp = raw_n - 0.82 * prev_n2;
+            prev_n2 = raw_n;
+
+            double metal = 0.55 * sin(two_pi * 1450.0 * ts) + 0.45 * sin(two_pi * 2700.0 * ts);
+            double body = sin(two_pi * 170.0 * ts);
+
+            sample += 0.42 * env_noise * hp + 0.22 * env_metal * metal + 0.24 * env_body * body;
+        }
+
+        /* Smooth fade-out over the last 10 ms to avoid any trailing pop. */
+        if (t > 0.135) {
+            double fade = (0.145 - t) / 0.010;
+            if (fade < 0.0) {
+                fade = 0.0;
+            }
+            sample *= fade;
+        }
+
+        /* Soft clip and scale to ~65% of full scale. */
+        double clipped = tanh(sample * 1.4) * 0.65;
+        int32_t pcm = (int32_t)lrint(clipped * 32767.0);
+        if (pcm > 32767) {
+            pcm = 32767;
+        } else if (pcm < -32768) {
+            pcm = -32768;
+        }
+        write_le16(buf + 44 + i * 2, (uint16_t)(int16_t)pcm);
+    }
+
+    char *dir = g_path_get_dirname(path);
+    if (dir && *dir && strcmp(dir, ".") != 0) {
+        g_mkdir_with_parents(dir, 0700);
+    }
+    g_free(dir);
+
+    gboolean ok = g_file_set_contents(path, (const gchar *)buf, (gssize)file_bytes, NULL);
+    g_free(buf);
+    return ok;
+}
+
+static char *resolve_shutter_sound(void) {
+    const char *env_sound = g_getenv("IVY_SCREENSHOT_SOUND");
+    if (env_sound && *env_sound && access(env_sound, R_OK) == 0) {
+        return g_strdup(env_sound);
+    }
+
+    char *user_sound = g_build_filename(g_get_home_dir(), ".config", "ivy", "sounds",
+                                        "screenshot.wav", NULL);
+    if (access(user_sound, R_OK) == 0) {
+        return user_sound;
+    }
+    g_free(user_sound);
+
+    char *cached = shutter_cache_path();
+    struct stat st;
+    if (stat(cached, &st) == 0 && st.st_size > 44 && access(cached, R_OK) == 0) {
+        return cached;
+    }
+    if (generate_shutter_wav(cached)) {
+        return cached;
+    }
+    g_free(cached);
+    return NULL;
+}
+
+static void play_shutter_sound(void) {
+    static const char *const PLAYERS[] = {"pw-play", "paplay", "aplay"};
+    char *player = NULL;
+    for (size_t i = 0; i < sizeof(PLAYERS) / sizeof(PLAYERS[0]); i++) {
+        player = g_find_program_in_path(PLAYERS[i]);
+        if (player) {
+            break;
+        }
+    }
+    if (!player) {
+        return;
+    }
+
+    char *sound_path = resolve_shutter_sound();
+    if (!sound_path) {
+        g_free(player);
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        pid_t inner = fork();
+        if (inner == 0) {
+            int devnull = open("/dev/null", O_RDWR);
+            if (devnull >= 0) {
+                dup2(devnull, STDIN_FILENO);
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                if (devnull > STDERR_FILENO) {
+                    close(devnull);
+                }
+            }
+            char *argv[] = {player, sound_path, NULL};
+            execv(player, argv);
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }
+
+    g_free(sound_path);
+    g_free(player);
 }
 
 static void copy_png_to_clipboard(const char *path) {
@@ -235,7 +436,8 @@ static void sleep_ms(guint ms) {
 }
 
 static int run_capture(CaptureMode mode, int delay_sec, gboolean include_cursor,
-                       const char *explicit_output, gboolean wait_after_hide) {
+                       gboolean no_sound, const char *explicit_output,
+                       gboolean wait_after_hide) {
     if (mode != MODE_FULL && mode != MODE_AREA) {
         return 1;
     }
@@ -338,6 +540,9 @@ static int run_capture(CaptureMode mode, int delay_sec, gboolean include_cursor,
     }
     g_free(grim_err);
 
+    if (!no_sound) {
+        play_shutter_sound();
+    }
     copy_png_to_clipboard(output);
     send_saved_notification(output);
     printf("%s\n", output);
@@ -589,8 +794,8 @@ static int run_toolbar(ScreenshotApp *app) {
     remove_pidfile();
 
     if (app->should_capture) {
-        return run_capture(app->pending_mode, app->delay_sec, app->include_cursor, app->output_path,
-                           TRUE);
+        return run_capture(app->pending_mode, app->delay_sec, app->include_cursor, app->no_sound,
+                           app->output_path, TRUE);
     }
     return 0;
 }
@@ -599,6 +804,7 @@ int main(int argc, char **argv) {
     CaptureMode mode = MODE_TOOLBAR;
     int delay_sec = 0;
     gboolean include_cursor = FALSE;
+    gboolean no_sound = FALSE;
     char *output_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -612,6 +818,8 @@ int main(int argc, char **argv) {
             mode = MODE_AREA;
         } else if (strcmp(arg, "--cursor") == 0) {
             include_cursor = TRUE;
+        } else if (strcmp(arg, "--no-sound") == 0) {
+            no_sound = TRUE;
         } else if (strcmp(arg, "--delay") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "ivy-screenshot: --delay requires an integer value (0-30)\n");
@@ -638,12 +846,13 @@ int main(int argc, char **argv) {
     }
 
     if (mode != MODE_TOOLBAR) {
-        return run_capture(mode, delay_sec, include_cursor, output_path, FALSE);
+        return run_capture(mode, delay_sec, include_cursor, no_sound, output_path, FALSE);
     }
 
     ScreenshotApp app = {0};
     app.delay_sec = delay_sec;
     app.include_cursor = include_cursor;
+    app.no_sound = no_sound;
     app.output_path = output_path;
     return run_toolbar(&app);
 }

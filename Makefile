@@ -32,7 +32,7 @@ apps:
 	$(CC) $(CFLAGS) tools/ivy-network-menu.c -o $(OUT_DIR)/ivy-network-menu \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
 	$(CC) $(CFLAGS) tools/ivy-screenshot.c -o $(OUT_DIR)/ivy-screenshot \
-		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
+		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
 	@if [ -f tools/ivy-settings.c ]; then \
 		echo "$(CC) $(CFLAGS) tools/ivy-settings.c -o $(OUT_DIR)/ivy-settings ..."; \
 		$(CC) $(CFLAGS) tools/ivy-settings.c -o $(OUT_DIR)/ivy-settings \
