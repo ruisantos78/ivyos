@@ -1515,6 +1515,39 @@ impl IvyState<UdevData> {
                 close_btn_hover: &self.overview_close_btn_hover,
             },
         );
+        if !self.pending_screencopies.is_empty() {
+            let overview_drag = self
+                .overview_drag
+                .as_ref()
+                .filter(|d| d.dragging)
+                .map(|d| crate::render::OverviewDragVisual {
+                    index: d.origin_index,
+                    loc: (d.current_pos - d.grab_offset).to_i32_round(),
+                });
+            let cursor_pos = self.pointer.current_location();
+            crate::screencopy::fulfill_screencopies(
+                &mut renderer,
+                &output,
+                &self.space,
+                &mut self.pending_screencopies,
+                crate::screencopy::ScreencopyCursorParams {
+                    pointer_element: &mut self.backend_data.pointer_element,
+                    pointer_location: cursor_pos,
+                    pointer_image: Some(&pointer_image),
+                    cursor_status: &self.cursor_status,
+                    dnd_icon: self.dnd_icon.as_ref(),
+                },
+                crate::render::OverviewRenderParams {
+                    show_window_preview: self.show_window_preview,
+                    scroll_x: self.overview_scroll_x,
+                    pointer_loc: cursor_pos,
+                    drag: overview_drag,
+                    close_btn_normal: &self.overview_close_btn_normal,
+                    close_btn_hover: &self.overview_close_btn_hover,
+                },
+                frame_target,
+            );
+        }
         let reschedule = match result {
             Ok((has_rendered, states)) => {
                 let dmabuf_feedback = surface.dmabuf_feedback.clone();

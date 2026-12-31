@@ -355,6 +355,40 @@ pub fn run_winit(config: Config) {
                 }
                 Err(err) => warn!("Rendering error: {}", err),
             }
+
+            if !state.pending_screencopies.is_empty() {
+                let overview_drag = state
+                    .overview_drag
+                    .as_ref()
+                    .filter(|d| d.dragging)
+                    .map(|d| crate::render::OverviewDragVisual {
+                        index: d.origin_index,
+                        loc: (d.current_pos - d.grab_offset).to_i32_round(),
+                    });
+                let cursor_pos = state.pointer.current_location();
+                crate::screencopy::fulfill_screencopies(
+                    state.backend_data.backend.renderer(),
+                    &output,
+                    &state.space,
+                    &mut state.pending_screencopies,
+                    crate::screencopy::ScreencopyCursorParams {
+                        pointer_element: &mut pointer_element,
+                        pointer_location: cursor_pos,
+                        pointer_image: None,
+                        cursor_status: &state.cursor_status,
+                        dnd_icon: state.dnd_icon.as_ref(),
+                    },
+                    crate::render::OverviewRenderParams {
+                        show_window_preview: state.show_window_preview,
+                        scroll_x: state.overview_scroll_x,
+                        pointer_loc: cursor_pos,
+                        drag: overview_drag,
+                        close_btn_normal: &state.overview_close_btn_normal,
+                        close_btn_hover: &state.overview_close_btn_hover,
+                    },
+                    frame_target,
+                );
+            }
         }
 
         let result = event_loop.dispatch(Some(Duration::from_millis(1)), &mut state);
