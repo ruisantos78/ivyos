@@ -7,6 +7,67 @@
       </object>
     </child>
     <child>
+      <object class="GtkSeparatorMenuItem" id="sep_nav"/>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="app_launcher">
+        <child>
+          <object class="GtkBox">
+            <property name="visible">true</property>
+            <property name="orientation">horizontal</property>
+            <property name="spacing">16</property>
+            <child>
+              <object class="GtkLabel">
+                <property name="visible">true</property>
+                <property name="label">App Launcher</property>
+                <property name="xalign">0</property>
+                <property name="hexpand">true</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel">
+                <property name="visible">true</property>
+                <property name="label">⌘↓</property>
+                <property name="xalign">1</property>
+                <style>
+                  <class name="menu-shortcut"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="mission_board">
+        <child>
+          <object class="GtkBox">
+            <property name="visible">true</property>
+            <property name="orientation">horizontal</property>
+            <property name="spacing">16</property>
+            <child>
+              <object class="GtkLabel">
+                <property name="visible">true</property>
+                <property name="label">Mission Board</property>
+                <property name="xalign">0</property>
+                <property name="hexpand">true</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel">
+                <property name="visible">true</property>
+                <property name="label">⌘↑</property>
+                <property name="xalign">1</property>
+                <style>
+                  <class name="menu-shortcut"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
       <object class="GtkSeparatorMenuItem" id="sep1"/>
     </child>
     <child>
@@ -23,8 +84,8 @@
       <object class="GtkSeparatorMenuItem" id="sep2"/>
     </child>
     <child>
-      <object class="GtkMenuItem" id="quit_ivy">
-        <property name="label">Quit Ivy</property>
+      <object class="GtkMenuItem" id="logout">
+        <property name="label">Logout</property>
       </object>
     </child>
   </object>

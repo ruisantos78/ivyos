@@ -12,15 +12,17 @@
   "modules-right": ["tray", "clock", "custom/control-center", "custom/close"],
 
   "custom/apple": {
-    "format": "♠",
+    "format": "☘︎",
     "tooltip": "Ivy Menu",
     "menu": "on-click",
     "menu-file": "$HOME/.config/ivy/waybar/menu.xml",
     "menu-actions": {
       "settings": "sh -c 'command -v ivy-settings >/dev/null 2>&1 && ivy-settings || $HOME/.local/bin/ivy-settings'",
+      "app_launcher": "sh -c 'command -v ivy-launchpad >/dev/null 2>&1 && ivy-launchpad || $HOME/.local/bin/ivy-launchpad'",
+      "mission_board": "ivy ctl toggle-overview",
       "reboot": "systemctl reboot",
       "poweroff": "systemctl poweroff",
-      "quit_ivy": "ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real"
+      "logout": "ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real"
     }
   },
   "custom/app": {

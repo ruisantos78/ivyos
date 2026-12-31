@@ -22,7 +22,7 @@ use smithay::{
     delegate_output, delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_security_context,
     delegate_shm, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         utils::{
             surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
@@ -88,6 +88,7 @@ use smithay::{
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
+        xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
 
@@ -326,6 +327,7 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub viewporter_state: ViewporterState,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_decoration_state: XdgDecorationState,
+    pub xdg_foreign_state: XdgForeignState,
     pub xdg_shell_state: XdgShellState,
     pub presentation_state: PresentationState,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
@@ -372,6 +374,8 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub pending_toplevels: Vec<Window>,
     /// Floating modal/popup dialog surfaces mapped to their optional parent surface.
     pub dialog_windows: HashMap<WlSurface, Option<WlSurface>>,
+    /// Creation timestamp for toplevel surfaces (used to bound late dialog promotion).
+    pub window_created_at: HashMap<WlSurface, std::time::Instant>,
 
     /// Modo de decoração negociado via `xdg-decoration` por janela.
     pub client_decorations: HashMap<WlSurface, ClientDecoration>,
@@ -685,6 +689,13 @@ impl<BackendData: Backend> XdgDecorationHandler for IvyState<BackendData> {
 }
 delegate_xdg_decoration!(@<BackendData: Backend + 'static> IvyState<BackendData>);
 
+impl<BackendData: Backend> XdgForeignHandler for IvyState<BackendData> {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
+delegate_xdg_foreign!(@<BackendData: Backend + 'static> IvyState<BackendData>);
+
 delegate_xdg_shell!(@<BackendData: Backend + 'static> IvyState<BackendData>);
 delegate_layer_shell!(@<BackendData: Backend + 'static> IvyState<BackendData>);
 delegate_presentation!(@<BackendData: Backend + 'static> IvyState<BackendData>);
@@ -867,6 +878,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
+        let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
         let mut wm_caps = smithay::wayland::shell::xdg::WmCapabilitySet::default();
         wm_caps.set(
             smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities::Fullscreen,
@@ -933,6 +945,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             viewporter_state,
             xdg_activation_state,
             xdg_decoration_state,
+            xdg_foreign_state,
             xdg_shell_state,
             presentation_state,
             fractional_scale_manager_state,
@@ -960,6 +973,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             fullscreen_windows: Vec::new(),
             pending_toplevels: Vec::new(),
             dialog_windows: HashMap::new(),
+            window_created_at: HashMap::new(),
             client_decorations: HashMap::new(),
             close_button_watchers: Vec::new(),
             last_close_button_visible: None,

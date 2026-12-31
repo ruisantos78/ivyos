@@ -10,7 +10,10 @@
 
 mod xdg;
 
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
@@ -152,17 +155,48 @@ pub fn should_open_as_dialog(hints: &DialogHints<'_>) -> bool {
         "xdg-desktop-portal",
         "gcr-prompter",
         "ssh-askpass",
+        "zenity",
+        "kdialog",
     ];
     if DIALOG_APP_PATTERNS.iter().any(|p| app_id.contains(p)) {
         return true;
     }
 
-    const BROWSER_IDS: &[&str] = &["chrome", "chromium", "brave", "vivaldi", "edge"];
-    if BROWSER_IDS.iter().any(|b| app_id.contains(b))
+    const DIALOG_HOST_IDS: &[&str] = &[
+        "chrome",
+        "chromium",
+        "brave",
+        "vivaldi",
+        "edge",
+        "code",
+        "code-oss",
+        "codium",
+        "cursor",
+        "visual-studio-code",
+        "electron",
+    ];
+    if DIALOG_HOST_IDS.iter().any(|b| app_id.contains(b))
         && (title.starts_with("extension:")
+            || title.contains("do you want to save")
             || matches!(
                 title.as_str(),
-                "bitwarden" | "open file" | "open files" | "save file" | "save as"
+                "bitwarden"
+                    | "open file"
+                    | "open files"
+                    | "open folder"
+                    | "open workspace"
+                    | "select file"
+                    | "select folder"
+                    | "save"
+                    | "save file"
+                    | "save files"
+                    | "save as"
+                    | "save workspace"
+                    | "save changes"
+                    | "confirm"
+                    | "about"
+                    | "process explorer"
+                    | "issue reporter"
             ))
     {
         return true;
@@ -287,6 +321,8 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
             } else {
                 self.add_window(window);
             }
+        } else {
+            self.maybe_promote_late_dialog(surface);
         }
 
         let window = self.window_for_surface(surface);
@@ -735,18 +771,120 @@ impl<BackendData: Backend> IvyState<BackendData> {
         }
     }
 
+    pub fn is_recent_window(&self, surface: &WlSurface) -> bool {
+        self.window_created_at
+            .get(surface)
+            .is_some_and(|t| t.elapsed() <= Duration::from_secs(2))
+    }
+
+    pub fn maybe_promote_late_dialog(&mut self, surface: &WlSurface) {
+        if self
+            .pending_toplevels
+            .iter()
+            .any(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+        {
+            return;
+        }
+        if self.is_dialog_surface(surface) || !self.is_recent_window(surface) {
+            return;
+        }
+        let Some(window) = self.window_for_surface(surface) else {
+            return;
+        };
+        let (as_dialog, parent) = self.classify_window_as_dialog(&window);
+        if as_dialog {
+            self.promote_window_to_dialog(&window, parent);
+        }
+    }
+
+    fn window_client_pid(&self, window: &Window) -> Option<i32> {
+        use smithay::reexports::wayland_server::Resource;
+        let toplevel = window.toplevel()?;
+        let client = self
+            .display_handle
+            .get_client(toplevel.wl_surface().id())
+            .ok()?;
+        let creds = client.get_credentials(&self.display_handle).ok()?;
+        (creds.pid > 1).then_some(creds.pid)
+    }
+
+    fn resolve_dialog_parent(
+        &self,
+        window: &Window,
+        explicit_parent: Option<WlSurface>,
+        fallback_prev_space: bool,
+    ) -> (Option<WlSurface>, Option<usize>) {
+        if let Some(ref parent_surf) = explicit_parent {
+            if let Some(p_ws) = self
+                .window_for_surface(parent_surf)
+                .and_then(|pw| self.workspace_index_of(&pw))
+            {
+                return (Some(parent_surf.clone()), Some(p_ws));
+            }
+        }
+
+        let cur_ws = self.workspace_index_of(window);
+
+        if let Some(pid) = self.window_client_pid(window) {
+            let mut candidate_spaces: Vec<usize> = Vec::with_capacity(self.workspaces.len());
+            if self.active_workspace < self.workspaces.len() {
+                candidate_spaces.push(self.active_workspace);
+            }
+            if let Some(c) = cur_ws {
+                if c > 0 {
+                    let prev = c - 1;
+                    if !candidate_spaces.contains(&prev) {
+                        candidate_spaces.push(prev);
+                    }
+                }
+            }
+            for idx in (0..self.workspaces.len()).rev() {
+                if !candidate_spaces.contains(&idx) {
+                    candidate_spaces.push(idx);
+                }
+            }
+
+            for ws_idx in candidate_spaces {
+                let Some(ws) = self.workspaces.get(ws_idx) else {
+                    continue;
+                };
+                if let Some(parent_win) = ws.windows.iter().rev().find(|w| {
+                    w.alive()
+                        && !same_window(w, window)
+                        && !self.is_window_dialog(w)
+                        && self.window_client_pid(w) == Some(pid)
+                }) {
+                    let parent_surf = parent_win
+                        .toplevel()
+                        .map(|t| t.wl_surface().clone());
+                    return (parent_surf, Some(ws_idx));
+                }
+            }
+        }
+
+        if fallback_prev_space {
+            if let Some(c) = cur_ws {
+                if c > 0
+                    && self.workspaces[c].windows.len() == 1
+                    && !self.workspaces[c - 1].windows.is_empty()
+                {
+                    return (explicit_parent, Some(c - 1));
+                }
+            }
+        }
+
+        (explicit_parent, None)
+    }
+
     /// Open a window as a centered floating dialog on its parent's Space (or active Space).
     pub fn add_dialog(&mut self, window: Window, parent: Option<WlSurface>) {
         self.finish_transition_instant();
         let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
             return;
         };
-        self.dialog_windows.insert(surface, parent.clone());
-        let target_ws = parent
-            .as_ref()
-            .and_then(|p| self.window_for_surface(p))
-            .and_then(|pw| self.workspace_index_of(&pw))
-            .unwrap_or(self.active_workspace);
+        let (resolved_parent, parent_ws) = self.resolve_dialog_parent(&window, parent, false);
+        self.dialog_windows.insert(surface, resolved_parent);
+        let target_ws = parent_ws.unwrap_or(self.active_workspace);
         self.ensure_workspace(target_ws);
         self.active_workspace = target_ws;
         self.show_window_preview = false;
@@ -760,19 +898,18 @@ impl<BackendData: Backend> IvyState<BackendData> {
         debug!(space = target_ws, "dialog added over parent window");
     }
 
-    /// Promote an already-created window to a floating dialog when `set_parent` arrives late.
-    pub fn promote_window_to_dialog(&mut self, window: &Window, parent_surf: WlSurface) {
+    /// Promote an already-created window to a floating dialog when `set_parent` or
+    /// late dialog metadata (title, app_id, size constraints) arrives after first commit.
+    pub fn promote_window_to_dialog(&mut self, window: &Window, explicit_parent: Option<WlSurface>) {
         let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
             return;
         };
-        self.dialog_windows
-            .insert(surface.clone(), Some(parent_surf.clone()));
+        let (resolved_parent, parent_ws) =
+            self.resolve_dialog_parent(window, explicit_parent, true);
+        self.dialog_windows.insert(surface.clone(), resolved_parent);
         self.fullscreen_windows.retain(|s| s != &surface);
 
         let cur_ws = self.workspace_index_of(window);
-        let parent_ws = self
-            .window_for_surface(&parent_surf)
-            .and_then(|pw| self.workspace_index_of(&pw));
         if let (Some(c), Some(p)) = (cur_ws, parent_ws) {
             if c != p {
                 self.finish_transition_instant();
@@ -794,7 +931,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.map_active_focused();
         self.set_keyboard_focus(Some(window));
         self.sync_close_button_watchers();
-        debug!("promoted window to floating dialog after parent_changed");
+        debug!("promoted window to floating dialog");
     }
 
     /// Registra uma janela nova: no Space vazio atual ou num Space dedicado.
@@ -1607,6 +1744,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         self.fullscreen_windows.retain(|s| s.alive());
         self.client_decorations.retain(|s, _| s.alive());
         self.pending_toplevels.retain(|w| w.alive());
+        self.window_created_at.retain(|s, _| s.alive());
         self.dialog_windows.retain(|s, _| s.alive());
         for parent in self.dialog_windows.values_mut() {
             if parent.as_ref().is_some_and(|p| !p.alive()) {
@@ -1905,6 +2043,53 @@ mod tests {
             extra_patterns: &[],
         }));
 
+        // VS Code / Electron dialogs open as dialogs.
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code-oss",
+            title: "Do you want to save the changes you made to main.rs?",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code",
+            title: "Open Folder",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code",
+            title: "Save As",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code-oss",
+            title: "Process Explorer",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code",
+            title: "Issue Reporter",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+
         // User-defined dialog_rules.
         let rules = vec!["my-popup".to_string()];
         assert!(should_open_as_dialog(&DialogHints {
@@ -1922,6 +2107,24 @@ mod tests {
             has_parent: false,
             app_id: "code",
             title: "ivy - Visual Studio Code",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(!should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code-oss",
+            title: "main.rs - ivy - Code - OSS",
+            min_size: none,
+            max_size: none,
+            output_size: output,
+            extra_patterns: &[],
+        }));
+        assert!(!should_open_as_dialog(&DialogHints {
+            has_parent: false,
+            app_id: "code",
+            title: "Welcome - Visual Studio Code",
             min_size: none,
             max_size: none,
             output_size: output,

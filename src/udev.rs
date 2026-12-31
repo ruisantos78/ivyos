@@ -799,7 +799,10 @@ impl IvyState<UdevData> {
 
         let fd = DrmDeviceFd::new(DeviceFd::from(fd));
 
-        let (drm, notifier) = DrmDevice::new(fd.clone(), true).map_err(DeviceAddError::DrmDevice)?;
+        // Keep active connectors/CRTCs intact to avoid a full LVDS modeset glitch
+        // during Plymouth -> greeter -> session handoff; reset_state() on frame error
+        // handles recovery if the existing state is incompatible.
+        let (drm, notifier) = DrmDevice::new(fd.clone(), false).map_err(DeviceAddError::DrmDevice)?;
         let gbm = GbmDevice::new(fd).map_err(DeviceAddError::GbmDevice)?;
 
         let registration_token = self
