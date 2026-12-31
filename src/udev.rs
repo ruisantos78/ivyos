@@ -412,9 +412,17 @@ pub fn run_udev(config: crate::config::Config) {
 
     if let Some((device_id, path)) = primary_device {
         let node = DrmNode::from_dev_id(device_id).expect("failed to get primary node");
-        state
+        let render_node = state
             .device_added(node, path)
             .expect("failed to initialize primary node");
+        // The renderer is registered under the node returned by
+        // try_get_render_node() (or the primary node itself as fallback
+        // for software devices). Point primary_gpu at that node so the
+        // single_renderer(&primary_gpu) lookups below find it — on
+        // hardware this is already the render node selected above.
+        if let Some(render_node) = render_node {
+            state.backend_data.primary_gpu = render_node;
+        }
     }
 
     let primary_device_id = primary_device.map(|(device_id, _)| device_id);
@@ -786,7 +794,7 @@ fn get_surface_dmabuf_feedback(
 }
 
 impl IvyState<UdevData> {
-    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<(), DeviceAddError> {
+    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<Option<DrmNode>, DeviceAddError> {
         // Try to open the device
         let fd = self
             .backend_data
@@ -932,7 +940,7 @@ impl IvyState<UdevData> {
 
         self.device_changed(node);
 
-        Ok(())
+        Ok(render_node)
     }
 
     fn connector_connected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
