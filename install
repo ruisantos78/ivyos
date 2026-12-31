@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # Ivy OS installer for Arch Linux.
 #
-#   curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash
-#   curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --dry-run
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install | bash
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install | bash -s -- --dry-run
 #
+# Verifies the host is an Arch-based distribution and aborts otherwise.
 # Automates the "Prerequisites" + "Quick Start" sections of README.md:
-#   1. pacman -Syu --needed <build, compositor, shell, audio, network packages>
-#   2. usermod -aG video,input,seat,audio "$USER"
-#   3. systemctl enable --now seatd NetworkManager bluetooth
+#   1. pacman -Syu --needed <build, compositor, companion apps, Spotlight deps,
+#      screenshot, shell, audio, network packages>
+#   2. AUR (yay/paru): elephant, elephant-menus, elephant-desktopapplications,
+#      walker-bin (fallback: walker) for Spotlight + Pamela AI
+#   3. usermod -aG video,input,seat,audio "$USER"
+#   4. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber
-#   4. git clone (or git pull --ff-only) into the install directory
-#   5. make update-all            (cargo build + install-user + sync /opt/ivy/)
-#   6. sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
-#   7. Copy starter configs to ~/.config/ivy/ (existing files are kept
-#      unless --overwrite-config is given)
+#   5. git clone (or git pull --ff-only) into the install directory
+#   6. make update-all            (cargo build + install-user + sync /opt/ivy/)
+#   7. sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+#   8. Copy starter configs to ~/.config/{ivy,fuzzel,walker,elephant}/
+#      (existing files are kept unless --overwrite-config is given)
 #
 # Run it as your normal user, NOT as root: it uses sudo itself and
 # `make install-user` must install into your own $HOME.
@@ -30,8 +34,8 @@ INSTALL_DIR="${IVY_INSTALL_DIR:-${HOME:-}/projects/ivyos}"
 
 DRY_RUN=0
 ASSUME_YES=0
-FORCE_OS=0
 SKIP_PACMAN=0
+SKIP_AUR=0
 SKIP_GROUPS=0
 SKIP_SERVICES=0
 SKIP_BUILD=0
@@ -49,10 +53,19 @@ PACKAGES=(
   mesa libdrm libglvnd egl-wayland libxkbcommon pixman
   # Native C companion apps
   gtk3 gtk-layer-shell glib2 json-glib librsvg
-  # Shell, media & scripts
-  foot waybar fuzzel brightnessctl playerctl alsa-utils
+  # Spotlight (Walker runtime deps)
+  gtk4 gtk4-layer-shell poppler-glib
+  # Shell, screenshot, media & scripts
+  foot waybar fuzzel grim slurp wl-clipboard libnotify
+  brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
   networkmanager bluez bluez-utils python ttf-dejavu
+)
+
+ELEPHANT_AUR_PACKAGES=(
+  elephant
+  elephant-menus
+  elephant-desktopapplications
 )
 
 usage() {
@@ -60,21 +73,21 @@ usage() {
 Ivy OS installer for Arch Linux
 
 Usage:
-  curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- [options]
-  ./install/arch [options]
+  curl -fsSL https://ruisantos78.github.io/ivyos/install | bash -s -- [options]
+  ./install [options]
 
 Options:
   --dry-run            Print every command without executing anything
-  --yes, -y            Do not ask for confirmation; pacman gets --noconfirm
+  --yes, -y            Do not ask for confirmation; pacman/AUR get --noconfirm
   --branch NAME        Branch to clone/check out (default: master)
   --repo-url URL       Repository URL (default: https://github.com/ruisantos78/ivyos.git)
   --install-dir PATH   Checkout directory (default: ~/projects/ivyos)
-  --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
-  --skip-pacman        Skip the pacman install/upgrade step (alias: --skip-apt)
+  --overwrite-config   Overwrite existing config files (backs them up to *.bak.<timestamp>)
+  --skip-pacman        Skip the official pacman install/upgrade step
+  --skip-aur           Skip installing Walker + Elephant from the AUR
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
-  --force-os           Continue even if /etc/os-release does not look Arch-based
   -h, --help           Show this help
 
 Environment overrides: IVY_REPO_URL, IVY_BRANCH, IVY_INSTALL_DIR
@@ -133,6 +146,82 @@ is_arch_based() {
   [ -r /etc/os-release ] && grep -Eq '^(ID|ID_LIKE)=[^#]*arch' /etc/os-release
 }
 
+find_aur_helper() {
+  if command -v yay >/dev/null 2>&1; then
+    printf '%s\n' yay
+    return 0
+  fi
+  if command -v paru >/dev/null 2>&1; then
+    printf '%s\n' paru
+    return 0
+  fi
+  return 1
+}
+
+bootstrap_yay() {
+  local tmpdir pkg
+  tmpdir=$(mktemp -d)
+  for pkg in yay-bin yay; do
+    log "Bootstrapping AUR helper ($pkg) with makepkg..."
+    if run_tty git clone --depth=1 "https://aur.archlinux.org/${pkg}.git" "$tmpdir/$pkg"; then
+      local mk=(makepkg -si --needed)
+      [ "$ASSUME_YES" -eq 1 ] && mk+=(--noconfirm)
+      if (cd "$tmpdir/$pkg" && run_tty "${mk[@]}"); then
+        rm -rf -- "$tmpdir"
+        return 0
+      fi
+    fi
+    rm -rf -- "$tmpdir/$pkg"
+  done
+  rm -rf -- "$tmpdir"
+  return 1
+}
+
+install_aur_spotlight() {
+  local helper=""
+  if [ "$DRY_RUN" -eq 1 ]; then
+    helper=$(find_aur_helper || printf '%s\n' yay)
+    if ! command -v "$helper" >/dev/null 2>&1; then
+      log "No AUR helper detected; dry-run assumes bootstrapping yay-bin via makepkg."
+      print_cmd git clone --depth=1 https://aur.archlinux.org/yay-bin.git /tmp/yay-bin
+      print_cmd makepkg -si --needed
+    fi
+    local dry_cmd=("$helper" -S --needed)
+    [ "$ASSUME_YES" -eq 1 ] && dry_cmd+=(--noconfirm)
+    print_cmd "${dry_cmd[@]}" "${ELEPHANT_AUR_PACKAGES[@]}"
+    print_cmd "${dry_cmd[@]}" walker-bin
+    return 0
+  fi
+
+  if ! helper=$(find_aur_helper); then
+    if ! bootstrap_yay; then
+      warn "could not install an AUR helper (yay); skipping Walker + Elephant (ivy-spotlight will fall back to fuzzel)"
+      return 0
+    fi
+    helper=$(find_aur_helper) || {
+      warn "AUR helper not found on PATH after bootstrap; skipping Walker + Elephant"
+      return 0
+    }
+  fi
+
+  local aur_cmd=("$helper" -S --needed)
+  [ "$ASSUME_YES" -eq 1 ] && aur_cmd+=(--noconfirm)
+
+  log "Installing Elephant providers from AUR with $helper..."
+  if ! run_tty "${aur_cmd[@]}" "${ELEPHANT_AUR_PACKAGES[@]}"; then
+    warn "bulk AUR install for Elephant failed; retrying package by package..."
+    for pkg in "${ELEPHANT_AUR_PACKAGES[@]}"; do
+      run_tty "${aur_cmd[@]}" "$pkg" || warn "could not install AUR package: $pkg"
+    done
+  fi
+
+  log "Installing Walker from AUR with $helper (walker-bin, fallback walker)..."
+  if ! run_tty "${aur_cmd[@]}" walker-bin; then
+    warn "walker-bin failed; trying walker (source build)..."
+    run_tty "${aur_cmd[@]}" walker || warn "could not install walker; ivy-spotlight will fall back to fuzzel"
+  fi
+}
+
 confirm() {
   [ "$ASSUME_YES" -eq 1 ] && return 0
   [ "$DRY_RUN" -eq 1 ] && return 0
@@ -189,11 +278,11 @@ while [ $# -gt 0 ]; do
       INSTALL_DIR="$2"; shift ;;
     --install-dir=*) INSTALL_DIR="${1#--install-dir=}" ;;
     --overwrite-config) OVERWRITE_CONFIG=1 ;;
-    --skip-pacman|--skip-apt) SKIP_PACMAN=1 ;;
+    --skip-pacman) SKIP_PACMAN=1 ;;
+    --skip-aur) SKIP_AUR=1 ;;
     --skip-groups) SKIP_GROUPS=1 ;;
     --skip-services) SKIP_SERVICES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
-    --force-os) FORCE_OS=1 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
@@ -211,13 +300,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 if ! is_arch_based; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    warn "not an Arch-based system (dry-run only, continuing simulation)"
-  elif [ "$FORCE_OS" -ne 1 ]; then
-    die "this installer targets Arch Linux (pacman not found or /etc/os-release is not Arch-based); use --force-os to override"
-  else
-    warn "continuing without Arch check (--force-os)"
-  fi
+  die "this installer only supports Arch Linux (pacman not found or /etc/os-release is not Arch-based)"
 fi
 
 if [ "$DRY_RUN" -eq 0 ]; then
@@ -227,7 +310,7 @@ fi
 
 CURRENT_USER="$(id -un)"
 
-log "Ivy OS installer"
+log "Ivy OS installer (Arch Linux)"
 log "  repo:        $REPO_URL (branch: $BRANCH)"
 log "  install dir: $INSTALL_DIR"
 log "  user:        $CURRENT_USER"
@@ -239,14 +322,14 @@ confirm
 if [ "$SKIP_PACMAN" -eq 1 ]; then
   warn "skipping pacman step (--skip-pacman)"
 else
-  log "Installing/upgrading packages with pacman (this may take a while)..."
+  log "Installing/upgrading official packages with pacman (this may take a while)..."
   PACMAN=(sudo pacman -Syu --needed)
   [ "$ASSUME_YES" -eq 1 ] && PACMAN+=(--noconfirm)
   PACMAN+=("${PACKAGES[@]}")
   if ! run_tty "${PACMAN[@]}"; then
     # One unavailable package makes the bulk transaction fail and
     # installs nothing. Retry package by package so the rest still
-    # installs, and report what was skipped (mirrors install/debian).
+    # installs, and report what was skipped.
     warn "bulk pacman install failed; retrying package by package..."
     FAILED_PACKAGES=()
     for pkg in "${PACKAGES[@]}"; do
@@ -265,7 +348,14 @@ else
   fi
 fi
 
-# --------------------------------------------------------------- 2. groups
+# ---------------------------------------------------------- 2. AUR (Spotlight)
+if [ "$SKIP_AUR" -eq 1 ]; then
+  warn "skipping AUR Spotlight step (--skip-aur)"
+else
+  install_aur_spotlight
+fi
+
+# --------------------------------------------------------------- 3. groups
 if [ "$SKIP_GROUPS" -eq 1 ]; then
   warn "skipping group step (--skip-groups)"
 else
@@ -273,7 +363,7 @@ else
   run_warn 0 sudo usermod -aG video,input,seat,audio "$CURRENT_USER"
 fi
 
-# ------------------------------------------------------------- 3. services
+# ------------------------------------------------------------- 4. services
 if [ "$SKIP_SERVICES" -eq 1 ]; then
   warn "skipping services step (--skip-services)"
 else
@@ -285,7 +375,7 @@ else
   run_warn 0 systemctl --user enable --now pipewire pipewire-pulse wireplumber
 fi
 
-# ----------------------------------------------------------- 4. clone/update
+# ----------------------------------------------------------- 5. clone/update
 log "Fetching the Ivy sources into $INSTALL_DIR ..."
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ -d "$INSTALL_DIR/.git" ]; then
@@ -309,7 +399,7 @@ else
   run_tty git clone --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
 fi
 
-# -------------------------------------------------- 5. build + install (/opt/ivy)
+# -------------------------------------------------- 6. build + install (/opt/ivy)
 if [ "$SKIP_BUILD" -eq 1 ]; then
   warn "skipping build step (--skip-build)"
 else
@@ -320,14 +410,17 @@ else
   run_tty sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
 fi
 
-# ------------------------------------------------------------- 6. configs
-log "Installing starter configuration into ~/.config/ivy/ ..."
-copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 644
-copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
-copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
-copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
-copy_config "$INSTALL_DIR/waybar/menu.xml"     "$HOME/.config/ivy/waybar/menu.xml" 644
-copy_config "$INSTALL_DIR/fuzzel/fuzzel.ini"   "$HOME/.config/fuzzel/fuzzel.ini" 644
+# ------------------------------------------------------------- 7. configs
+log "Installing starter configuration into ~/.config/ ..."
+copy_config "$INSTALL_DIR/config.example.toml"    "$HOME/.config/ivy/config.toml" 644
+copy_config "$INSTALL_DIR/waybar/config.jsonc"    "$HOME/.config/ivy/waybar/config.jsonc" 644
+copy_config "$INSTALL_DIR/waybar/style.css"       "$HOME/.config/ivy/waybar/style.css" 644
+copy_config "$INSTALL_DIR/waybar/menu.sh"         "$HOME/.config/ivy/waybar/menu.sh" 755
+copy_config "$INSTALL_DIR/waybar/menu.xml"        "$HOME/.config/ivy/waybar/menu.xml" 644
+copy_config "$INSTALL_DIR/fuzzel/fuzzel.ini"      "$HOME/.config/fuzzel/fuzzel.ini" 644
+copy_config "$INSTALL_DIR/walker/config.toml"     "$HOME/.config/walker/config.toml" 644
+copy_config "$INSTALL_DIR/elephant/elephant.toml" "$HOME/.config/elephant/elephant.toml" 644
+copy_config "$INSTALL_DIR/elephant/menus/ai.lua"  "$HOME/.config/elephant/menus/ai.lua" 644
 
 # ------------------------------------------------------------------- done
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -341,6 +434,7 @@ cat <<EOF
   1. Log out and back in so the video/input/seat/audio groups take effect.
   2. Start Ivy on the TTY:        ivy
      ...or nested for testing:    ivy --winit
-  3. Config: ~/.config/ivy/config.toml  (existing files were preserved;
-     re-run with --overwrite-config to reset them to the shipped defaults)
+  3. Configs: ~/.config/ivy/config.toml, ~/.config/walker/config.toml,
+     ~/.config/elephant/ (existing files were preserved; re-run with
+     --overwrite-config to reset them to the shipped defaults)
 EOF

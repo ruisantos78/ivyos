@@ -1,11 +1,10 @@
-# Publishes the installers at
-#   https://ruisantos78.github.io/ivyos/install/arch
-#   https://ruisantos78.github.io/ivyos/install/debian
+# Publishes the Arch Linux installer at
+#   https://ruisantos78.github.io/ivyos/install
 #
 # One-time prerequisite on GitHub (ruisantos78/ivyos):
 #   Settings -> Pages -> Build and deployment -> Source: GitHub Actions
 # (or: gh api -X POST repos/ruisantos78/ivyos/pages -f build_type=workflow)
-# The published site contains only install/arch and install/debian,
+# The published site contains only the `install` script,
 # nothing else from the repo. Runs on push to master for those paths
 # (and manually via workflow_dispatch).
 name: Deploy install script (GitHub Pages)
@@ -14,8 +13,7 @@ on:
   push:
     branches: [master]
     paths:
-      - "install/arch"
-      - "install/debian"
+      - "install"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -37,11 +35,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Assemble minimal site (install scripts only)
+      - name: Assemble minimal site (install script only)
         run: |
-          mkdir -p _site/install
-          cp install/arch _site/install/arch
-          cp install/debian _site/install/debian
+          mkdir -p _site
+          cp install _site/install
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

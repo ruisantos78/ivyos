@@ -8,13 +8,16 @@ single_click_activation = true
 "menus:ai" = { input = "Ask Pamela...", list = "Press Enter" }
 
 [providers]
+# Current Walker aggregates all Elephant menus under the single
+# "menus" provider in the default/empty lists; "menus:ai" remains
+# the provider name for prefix/exclusive activation below.
 default = [
   "desktopapplications",
-  "menus:ai",
+  "menus",
   "calc",
 ]
 empty = [
-  "menus:ai",
+  "menus",
   "desktopapplications",
 ]
 
