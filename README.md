@@ -11,7 +11,7 @@ trackpad swipes** — just like macOS. No floating chrome, no window borders:
 the app *is* the desktop.
 
 The visual shell combines **Waybar** (top menu bar with macOS-style autohide),
-**Spotlight** (Walker + Elephant / Vicinae / fuzzel), native GTK3/layer-shell
+**Spotlight** (Walker + Elephant / fuzzel), native GTK3/layer-shell
 companion apps (including **Settings**), the official wallpaper (`branding/`),
 and **Pamela** (Ivy's local AI command assistant — also the name of the robin
 mascot).
@@ -41,8 +41,8 @@ sudo pacman -S --needed \
 | **Native C companion apps** | `gtk3`, `gtk-layer-shell`, `glib2`, `json-glib`, `librsvg` | Compiling and running `ivy-settings`, `ivy-wallpaper`, `ivy-launchpad`, `ivy-control-center`, `ivy-network-menu`, `ivy-app-menu`, and SVG icons |
 | **Shell, media & scripts** | `foot`, `waybar`, `fuzzel`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python` | Terminal, top bar, fallback launcher, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pamela (`scripts/ivy-ai.py`) |
 
-> **Optional Spotlight backends (AUR):** `ivy-spotlight` prefers **Walker +
-> Elephant**, then **Vicinae**, and falls back to **fuzzel** automatically.
+> **Optional Spotlight backend (AUR):** `ivy-spotlight` prefers **Walker +
+> Elephant**, and falls back to **fuzzel** automatically.
 
 ### Required User Groups & Services
 
@@ -193,7 +193,7 @@ Settings panes (9 sections):
 | `tools/ivy-network-menu.c` | `ivy-network-menu` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
 | `tools/ivy-app-menu.c` | `ivy-app-menu` | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
-| `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|vicinae|fuzzel`, auto order: **Walker + Elephant** → **Vicinae** → **fuzzel**) |
+| `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
 | `scripts/ivy-ai.py` | `ivy-ai` | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
 
 Reference configs for **Walker + Elephant + Pamela** live in

@@ -2543,7 +2543,7 @@ static GtkWidget *build_apps_startup_page(SettingsApp *app) {
     static const struct { const char *name; const char *desc; const char *cmd; } quick[] = {
         {"Control Center", "Audio, brightness, battery, media", "ivy-control-center"},
         {"Launchpad", "Fullscreen app launcher grid", "ivy-launchpad"},
-        {"Spotlight", "Walker / Vicinae / fuzzel search", "ivy-spotlight"},
+        {"Spotlight", "Walker / fuzzel search", "ivy-spotlight"},
         {"Wi-Fi Menu", "NetworkManager popover", "ivy-network-menu --wifi"},
         {"Bluetooth Menu", "BlueZ device popover", "ivy-network-menu --bluetooth"},
     };
