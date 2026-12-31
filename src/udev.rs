@@ -826,7 +826,17 @@ impl IvyState<UdevData> {
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
 
             if egl_device.is_software() {
-                return Err(DeviceAddError::NoRenderNode);
+                // Software EGL (llvmpipe) is fine as a fallback when this
+                // is the primary GPU — e.g. virtio-gpu in a VM without a
+                // hardware-backed render node. Rejecting it here leaves
+                // the primary device with no renderer at all
+                // (PrimaryGpuMissing). Secondary software devices still
+                // fall back to the primary GPU's renderer.
+                let is_primary = node.dev_id() == self.backend_data.primary_gpu.dev_id();
+                if !is_primary {
+                    return Err(DeviceAddError::NoRenderNode);
+                }
+                warn!("Primary GPU has no hardware EGL device; using software rendering");
             }
 
             let render_node = egl_device.try_get_render_node().ok().flatten().unwrap_or(node);
