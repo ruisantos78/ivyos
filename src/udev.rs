@@ -840,8 +840,7 @@ impl IvyState<UdevData> {
                     .backend_data
                     .primary_gpu
                     .node_with_type(node.ty())
-                    .ok()
-                    .flatten()
+                    .and_then(|node| node.ok())
                     .map(|primary| primary == node)
                     .unwrap_or_else(|| node.dev_id() == self.backend_data.primary_gpu.dev_id());
                 if !is_primary {
