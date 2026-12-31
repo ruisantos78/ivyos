@@ -137,7 +137,7 @@ static void print_usage(FILE *out) {
             "  --delay <sec>      Wait <sec> seconds before capturing (0-30)\n"
             "  --cursor           Include the mouse cursor in the capture\n"
             "  --no-sound         Disable the camera shutter sound effect\n"
-            "  --output <path>    Save PNG to <path> instead of ~/images/screenshoot/\n"
+            "  --output <path>    Save PNG to <path> instead of ~/Pictures/Screenshots/\n"
             "  -h, --help         Show this help message\n"
             "\n"
             "Running with no mode opens the floating macOS-style toolbar.\n");
@@ -154,7 +154,7 @@ static char *resolve_output_path(const char *explicit_path) {
     }
 
     const char *home = g_get_home_dir();
-    char *dir = g_build_filename(home, "images", "screenshoot", NULL);
+    char *dir = g_build_filename(home, "Pictures", "Screenshots", NULL);
     g_mkdir_with_parents(dir, 0755);
 
     time_t now = time(NULL);

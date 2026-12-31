@@ -15,7 +15,7 @@ use smithay::{
                 AsRenderElements,
             },
             gles::GlesRenderbuffer,
-            ExportMem, ImportAll, ImportMem, Offscreen, Renderer, TextureMapping,
+            ExportMem, ImportAll, ImportMem, Offscreen, Renderer,
         },
     },
     desktop::{space::SurfaceTree, Space, Window},
@@ -456,10 +456,9 @@ pub fn fulfill_screencopies<R>(
             let (elements, clear_color) =
                 output_elements(output, space, custom_elements, renderer, overview_params);
 
-            // Always render into the offscreen buffer with `Transform::Normal` so
-            // `winit` (`Transform::Flipped180`) and `udev` (`Transform::Normal`)
-            // produce identical top-down coordinates after handling `mapping.flipped()`.
-            let mut tracker = OutputDamageTracker::new(phys_size, scale, Transform::Normal);
+            // Render with the output's own transform so the buffer matches
+            // `wl_output.transform` (which clients like `grim` apply).
+            let mut tracker = OutputDamageTracker::from_output(output);
             tracker
                 .render_output(renderer, &mut target, 0, &elements, clear_color)
                 .map_err(|e| format!("render_output failed: {e:?}"))?;
@@ -467,7 +466,6 @@ pub fn fulfill_screencopies<R>(
             let mapping = renderer
                 .copy_framebuffer(&target, copy_rect, RENDER_FOURCC)
                 .map_err(|e| format!("copy_framebuffer failed: {e:?}"))?;
-            let flipped = mapping.flipped();
             let pixels = renderer
                 .map_texture(&mapping)
                 .map_err(|e| format!("map_texture failed: {e:?}"))?;
@@ -485,6 +483,12 @@ pub fn fulfill_screencopies<R>(
                 return Err("captured pixel buffer smaller than expected".into());
             }
 
+            let base_y = if output.current_transform() == Transform::Flipped180 {
+                full_h - ry - rh
+            } else {
+                ry
+            };
+
             with_buffer_contents_mut(&req.buffer, |ptr, len, data| {
                 let dst_stride = data.stride as usize;
                 let dst_slice = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
@@ -496,7 +500,7 @@ pub fn fulfill_screencopies<R>(
                     return;
                 }
                 for y in 0..rh {
-                    let src_y = if flipped { full_h - 1 - (ry + y) } else { ry + y };
+                    let src_y = base_y + y;
                     let src_off = src_y * src_stride + rx * 4;
                     let dst_off = y * dst_stride;
                     dst_slice[dst_off..dst_off + row_bytes]
