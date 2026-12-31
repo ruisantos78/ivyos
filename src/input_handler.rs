@@ -58,6 +58,10 @@ pub enum KeyAction {
     ToggleOverview,
     CloseOverview,
     ScrollOverview(i32),
+    SelectOverview(i32, i32),
+    CycleOverview(i32),
+    MoveOverviewSelected(i32, i32),
+    ActivateOverviewSelected,
     InjectCtrlShortcut {
         keycode: Keycode,
         extra_shift_in_terminal: bool,
@@ -152,6 +156,41 @@ fn match_macos_app_shortcut(
         keycode,
         extra_shift_in_terminal,
     })
+}
+
+fn process_overview_key(modifiers: ModifiersState, keysym: Keysym) -> Option<KeyAction> {
+    if keysym == Keysym::Escape {
+        return Some(KeyAction::CloseOverview);
+    }
+    let no_mod = !modifiers.logo && !modifiers.ctrl && !modifiers.alt;
+    if no_mod {
+        match keysym {
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                return Some(KeyAction::ActivateOverviewSelected);
+            }
+            Keysym::Tab => {
+                return Some(KeyAction::CycleOverview(if modifiers.shift { -1 } else { 1 }));
+            }
+            Keysym::ISO_Left_Tab => {
+                return Some(KeyAction::CycleOverview(-1));
+            }
+            Keysym::Left => return Some(KeyAction::SelectOverview(-1, 0)),
+            Keysym::Right => return Some(KeyAction::SelectOverview(1, 0)),
+            Keysym::Up => return Some(KeyAction::SelectOverview(0, -1)),
+            Keysym::Down => return Some(KeyAction::SelectOverview(0, 1)),
+            _ => {}
+        }
+    }
+    if modifiers.logo && !modifiers.ctrl && !modifiers.alt {
+        match keysym {
+            Keysym::Left => return Some(KeyAction::MoveOverviewSelected(-1, 0)),
+            Keysym::Right => return Some(KeyAction::MoveOverviewSelected(1, 0)),
+            Keysym::Up => return Some(KeyAction::MoveOverviewSelected(0, -1)),
+            Keysym::Down => return Some(KeyAction::MoveOverviewSelected(0, 1)),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn process_keyboard_shortcut(
@@ -291,6 +330,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 let step = (self.output_area().size.w as f64 / 3.0).max(120.0);
                 self.scroll_overview(dir as f64 * step);
             }
+            KeyAction::SelectOverview(dx, dy) => self.select_overview_delta(dx, dy),
+            KeyAction::CycleOverview(dir) => self.cycle_overview_selected(dir),
+            KeyAction::MoveOverviewSelected(dx, dy) => self.move_overview_selected(dx, dy),
+            KeyAction::ActivateOverviewSelected => self.activate_overview_selected(),
             KeyAction::ShowInstalledAppsOverview => self.show_installed_apps_overview(),
             KeyAction::InjectCtrlShortcut {
                 keycode,
@@ -384,17 +427,9 @@ impl<BackendData: Backend> IvyState<BackendData> {
 
                 if let KeyState::Pressed = state {
                     if show_window_preview {
-                        if keysym == Keysym::Escape {
+                        if let Some(action) = process_overview_key(*modifiers, keysym) {
                             suppressed_keys.push(keycode);
-                            return FilterResult::Intercept(KeyAction::CloseOverview);
-                        }
-                        if keysym == Keysym::Left {
-                            suppressed_keys.push(keycode);
-                            return FilterResult::Intercept(KeyAction::ScrollOverview(-1));
-                        }
-                        if keysym == Keysym::Right {
-                            suppressed_keys.push(keycode);
-                            return FilterResult::Intercept(KeyAction::ScrollOverview(1));
+                            return FilterResult::Intercept(action);
                         }
                     }
                     if !inhibited {
@@ -448,6 +483,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
                         if hit_close {
                             self.force_kill_window(&window);
                         } else {
+                            self.overview_selected = Some(idx);
                             self.overview_drag = Some(crate::state::OverviewDragState {
                                 window,
                                 origin_index: idx,
@@ -566,6 +602,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
         };
         if let Some((from_idx, target_idx)) = reorder {
             self.reorder_overview_window(from_idx, target_idx);
+            self.overview_selected = Some(target_idx);
         }
     }
 
@@ -1462,5 +1499,33 @@ mod tests {
             classify_swipe_end(3, -120.0, 0.0, 1, Some(1), threshold, true),
             SwipeEndOutcome::Cancelled
         );
+    }
+
+    #[test]
+    fn overview_keyboard_select_activate_and_cmd_reorder() {
+        let none = mods(false, false, false, false);
+        let shift = mods(false, false, true, false);
+        let cmd = mods(true, false, false, false);
+
+        assert_eq!(process_overview_key(none, Keysym::Escape), Some(KeyAction::CloseOverview));
+        assert_eq!(process_overview_key(none, Keysym::Return), Some(KeyAction::ActivateOverviewSelected));
+        assert_eq!(process_overview_key(none, Keysym::KP_Enter), Some(KeyAction::ActivateOverviewSelected));
+        assert_eq!(process_overview_key(none, Keysym::space), Some(KeyAction::ActivateOverviewSelected));
+        assert_eq!(process_overview_key(none, Keysym::Tab), Some(KeyAction::CycleOverview(1)));
+        assert_eq!(process_overview_key(shift, Keysym::Tab), Some(KeyAction::CycleOverview(-1)));
+        assert_eq!(process_overview_key(none, Keysym::ISO_Left_Tab), Some(KeyAction::CycleOverview(-1)));
+
+        assert_eq!(process_overview_key(none, Keysym::Left), Some(KeyAction::SelectOverview(-1, 0)));
+        assert_eq!(process_overview_key(none, Keysym::Right), Some(KeyAction::SelectOverview(1, 0)));
+        assert_eq!(process_overview_key(none, Keysym::Up), Some(KeyAction::SelectOverview(0, -1)));
+        assert_eq!(process_overview_key(none, Keysym::Down), Some(KeyAction::SelectOverview(0, 1)));
+
+        assert_eq!(process_overview_key(cmd, Keysym::Left), Some(KeyAction::MoveOverviewSelected(-1, 0)));
+        assert_eq!(process_overview_key(cmd, Keysym::Right), Some(KeyAction::MoveOverviewSelected(1, 0)));
+        assert_eq!(process_overview_key(cmd, Keysym::Up), Some(KeyAction::MoveOverviewSelected(0, -1)));
+        assert_eq!(process_overview_key(cmd, Keysym::Down), Some(KeyAction::MoveOverviewSelected(0, 1)));
+
+        // Non-overview shortcuts like F3 fall through to process_keyboard_shortcut.
+        assert_eq!(process_overview_key(none, Keysym::F3), None);
     }
 }

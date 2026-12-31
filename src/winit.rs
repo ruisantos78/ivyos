@@ -237,6 +237,7 @@ pub fn run_winit(config: Config) {
             let damage_tracker = &mut state.backend_data.damage_tracker;
             let show_window_preview = state.show_window_preview;
             let overview_scroll_x = state.overview_scroll_x;
+            let overview_selected = state.overview_selected;
             let overview_drag = state
                 .overview_drag
                 .as_ref()
@@ -305,6 +306,7 @@ pub fn run_winit(config: Config) {
                     crate::render::OverviewRenderParams {
                         show_window_preview,
                         scroll_x: overview_scroll_x,
+                        selected: overview_selected,
                         pointer_loc: cursor_pos,
                         drag: overview_drag,
                         close_btn_normal,
@@ -381,6 +383,7 @@ pub fn run_winit(config: Config) {
                     crate::render::OverviewRenderParams {
                         show_window_preview: state.show_window_preview,
                         scroll_x: state.overview_scroll_x,
+                        selected: state.overview_selected,
                         pointer_loc: cursor_pos,
                         drag: overview_drag,
                         close_btn_normal: &state.overview_close_btn_normal,
