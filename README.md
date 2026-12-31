@@ -144,6 +144,7 @@ menu bar autohide, and dialog rules).
 | `make build-ivy` | Build only the Rust compositor (`cargo build --release`) |
 | `make apps` | Build all C companion apps in `tools/` into `target/release/` |
 | `make install-user` | Build apps and install binaries, scripts, icon, and `.desktop` file into `~/.local/bin/`, `~/bin/`, `~/.local/share/icons/`, and `~/.local/share/applications/` |
+| `make install-boot` | Optional: install silent boot, Plymouth `ivy` splash (boot & shutdown), and `greetd` graphical login on TTY1 via `sudo ./scripts/ivy-setup-boot.sh` |
 | `make update` | Build apps, run `install-user`, and sync `/opt/ivy/` (compositor binaries if built, companion binaries, `ivy.sh`, official `wallpaper.jpg` if present) and the system Settings icon via `sudo install` |
 | `make update-all` | Rebuild the compositor (`cargo build --release`) and run `make update` |
 | `make upgrade` | Checkout `master`, fast-forward pull (`git pull --ff-only origin master`), then run `make update-all` |
@@ -196,6 +197,53 @@ defaults; `config.example.toml` starts `ivy-wallpaper`,
 
 ---
 
+## Optional: Graphical Login (TTY1) & Boot/Shutdown Splash
+
+This step is **opt-in** and is **not** run by the base installer. If you want a
+complete appliance-like boot experience — silent boot, Ivy Plymouth splash
+during boot and shutdown, and a graphical login screen (`ivy-greeter`) on
+**TTY1** via `greetd` (while keeping **TTY2–6** as standard text consoles via
+`Ctrl+Alt+F2..F6`) — use `scripts/ivy-setup-boot.sh` (or `make install-boot`):
+
+```sh
+# 1. Preview every change without modifying the system
+./scripts/ivy-setup-boot.sh --dry-run
+
+# 2. Install (builds companion apps if needed and runs with sudo)
+make install-boot
+# or directly:
+sudo ./scripts/ivy-setup-boot.sh
+
+# 3. Reboot to test: silent boot -> Plymouth splash -> Ivy greeter on TTY1 -> Ivy
+sudo reboot
+```
+
+What it configures (original files are backed up to `/var/lib/ivy-boot-backups`):
+
+- Installs `plymouth` and `greetd` via `pacman`.
+- Installs `ivy-greeter`, `/opt/ivy/ivy-greeter-session`, and login branding
+  assets into `/opt/ivy/`.
+- Installs and enables the Plymouth `ivy` theme (`plymouth/ivy/`) for boot and
+  shutdown, adds `i915` to `MODULES` and `plymouth` to `HOOKS` in
+  `/etc/mkinitcpio.conf`, and rebuilds initramfs (`mkinitcpio -P`).
+- Configures silent boot (`timeout 0` + `quiet splash loglevel=3
+  rd.udev.log_level=3 vt.global_cursor_default=0`) on `systemd-boot`
+  (`/boot/loader/`) or UKI (`/etc/kernel/cmdline`). *(Systems using GRUB need
+  those kernel flags added to `/etc/default/grub` + `grub-mkconfig` manually.)*
+- Installs `greetd` config (`system/greetd/`), Plymouth handoff drop-in, and
+  Polkit power rules (`system/polkit/50-ivy-greeter-power.rules`), adds the
+  `greeter` user to `video`/`input`/`seat`, disables `getty@tty1`, and enables
+  `greetd.service`.
+
+To revert all changes and restore the previous TTY1 login and boot config:
+
+```sh
+sudo ./scripts/ivy-setup-boot.sh --uninstall
+sudo reboot
+```
+
+---
+
 ## Settings Module (`ivy-settings`) & Companion Apps
 
 ### Settings (`ivy-settings`)
@@ -238,7 +286,10 @@ Settings panes (9 sections):
 | `tools/ivy-control-center.c` | `ivy-control-center` | macOS-style Control Center / media panel |
 | `tools/ivy-network-menu.c` | `ivy-network-menu` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
 | `tools/ivy-app-menu.c` | `ivy-app-menu` | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
+| `tools/ivy-greeter.c` | `ivy-greeter` | Graphical login screen launched by `greetd` on TTY1 (`make install-boot`) |
+| `tools/ivy-screenshot.c` | `ivy-screenshot` | Fullscreen / region screenshot helper (`grim` + `slurp` + `wl-copy`) |
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
+| `scripts/ivy-setup-boot.sh` | `make install-boot` | Optional installer/uninstaller for silent boot, Plymouth `ivy` splash, and `greetd` on TTY1 |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
 | `scripts/ivy-ai.py` | `ivy-ai` (alias `pamela`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
 
