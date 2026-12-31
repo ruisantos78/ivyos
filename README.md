@@ -44,10 +44,24 @@ curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --insta
 
 > The installer clones `https://github.com/ruisantos78/ivyos.git`, and the
 > `github.io` URL is published by `.github/workflows/pages.yml` (GitHub
-> Pages, source: GitHub Actions), which deploys only `install/arch` to
-> `/install/arch` on every push to `master`. Until the first deployment,
+> Pages, source: GitHub Actions), which deploys only `install/arch` and
+> `install/debian` to `/install/...` on every push to `master`. Until the
+> first deployment,
 > the same script is available raw from GitHub:
 > `curl -fsSL https://raw.githubusercontent.com/ruisantos78/ivyos/master/install/arch | bash`
+
+On Debian-based systems (Debian 12+ / Ubuntu 24.04+) use the apt variant
+instead — same groups, services, clone, build, and config steps, with
+Debian package names via `apt-get`:
+
+```sh
+curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash
+```
+
+Smithay 0.7 needs `rustc >= 1.80.1`: Debian 13's apt rustc (1.85) is fine,
+but on Debian 12 / Ubuntu 24.04 the Debian installer detects the older
+rustc and installs Rust per-user via [rustup](https://rustup.rs) into
+`~/.cargo` instead (skip with `--skip-rustup`).
 
 The manual steps below do exactly the same thing, step by step.
 
