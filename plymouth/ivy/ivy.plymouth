@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Ivy OS
+Description=Ivy OS minimal Deep Graphite boot and shutdown splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/ivy
+ScriptFile=/usr/share/plymouth/themes/ivy/ivy.script

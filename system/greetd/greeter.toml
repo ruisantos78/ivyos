@@ -1,0 +1,27 @@
+# Minimal Ivy configuration used exclusively inside the greetd login session.
+
+[keyboard]
+layout = "us"
+variant = "intl"
+options = ""
+repeat_rate = 30
+repeat_delay = 300
+
+[trackpad]
+tap_to_click = true
+natural_scroll = true
+clickfinger = true
+middle_emulation = true
+disable_while_typing = true
+speed = 0.0
+
+[apps]
+terminal = ""
+launcher = ""
+app_center = ""
+autostart = ["/opt/ivy/ivy-greeter"]
+
+[behavior]
+close_on_cmd_w = false
+autohide_menu_bar = false
+macos_shortcuts = true

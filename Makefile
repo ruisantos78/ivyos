@@ -9,10 +9,10 @@ LOCAL_ICONS ?= $(HOME)/.local/share/icons/hicolor/scalable/apps
 SYS_ICONS   ?= /usr/share/icons/hicolor/scalable/apps
 OUT_DIR     := target/release
 
-COMPANION_BINS := ivy-app-menu ivy-control-center ivy-launchpad ivy-network-menu ivy-screenshot ivy-settings ivy-wallpaper
+COMPANION_BINS := ivy-app-menu ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-screenshot ivy-settings ivy-wallpaper
 
 .DEFAULT_GOAL := help
-.PHONY: all build build-ivy apps install-user update update-all clean help
+.PHONY: all build build-ivy apps install-user install-boot update update-all clean help
 
 all: build
 
@@ -27,6 +27,8 @@ apps:
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
 	$(CC) $(CFLAGS) tools/ivy-control-center.c -o $(OUT_DIR)/ivy-control-center \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
+	$(CC) $(CFLAGS) tools/ivy-greeter.c -o $(OUT_DIR)/ivy-greeter \
+		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 json-glib-1.0) -lm
 	$(CC) $(CFLAGS) tools/ivy-launchpad.c -o $(OUT_DIR)/ivy-launchpad \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
 	$(CC) $(CFLAGS) tools/ivy-network-menu.c -o $(OUT_DIR)/ivy-network-menu \
@@ -84,15 +86,46 @@ update: install-user
 		fi; \
 	done
 	$(SUDO) install -m755 scripts/ivy-launch.sh $(OPT_DIR)/ivy.sh
+	@if [ -f scripts/ivy-spotlight.sh ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-spotlight.sh $(OPT_DIR)/ivy-spotlight"; \
+		$(SUDO) install -m755 scripts/ivy-spotlight.sh "$(OPT_DIR)/ivy-spotlight"; \
+	fi
+	@if [ -f scripts/ivy-ai.py ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-ai.py $(OPT_DIR)/ivy-ai"; \
+		$(SUDO) install -m755 scripts/ivy-ai.py "$(OPT_DIR)/ivy-ai"; \
+	fi
+	@if [ -f scripts/ivy-greeter-session.sh ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \
+		$(SUDO) install -m755 scripts/ivy-greeter-session.sh "$(OPT_DIR)/ivy-greeter-session"; \
+	fi
+	@if [ -f branding/ivy-boot-splash.bmp ]; then \
+		echo "$(SUDO) install -m644 branding/ivy-boot-splash.bmp $(OPT_DIR)/splash-ivy.bmp"; \
+		$(SUDO) install -m644 branding/ivy-boot-splash.bmp "$(OPT_DIR)/splash-ivy.bmp"; \
+	fi
 	@if [ -f branding/ivy-os-wallpaper.jpg ]; then \
 		echo "$(SUDO) install -m644 branding/ivy-os-wallpaper.jpg $(OPT_DIR)/wallpaper.jpg"; \
 		$(SUDO) install -m644 branding/ivy-os-wallpaper.jpg "$(OPT_DIR)/wallpaper.jpg"; \
+	fi
+	@if [ -f branding/ivy-login-wallpaper.png ]; then \
+		echo "$(SUDO) install -m644 branding/ivy-login-wallpaper.png $(OPT_DIR)/login-wallpaper.png"; \
+		$(SUDO) install -m644 branding/ivy-login-wallpaper.png "$(OPT_DIR)/login-wallpaper.png"; \
+	fi
+	@if [ -f branding/ivy-avatar-pamela.png ]; then \
+		echo "$(SUDO) install -m644 branding/ivy-avatar-pamela.png $(OPT_DIR)/avatar-pamela.png"; \
+		$(SUDO) install -m644 branding/ivy-avatar-pamela.png "$(OPT_DIR)/avatar-pamela.png"; \
+	fi
+	@if [ -f branding/ivy-wallpaper-gotham.png ]; then \
+		echo "$(SUDO) install -m644 branding/ivy-wallpaper-gotham.png $(OPT_DIR)/wallpaper-gotham.png"; \
+		$(SUDO) install -m644 branding/ivy-wallpaper-gotham.png "$(OPT_DIR)/wallpaper-gotham.png"; \
 	fi
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "$(SUDO) install -Dm644 resources/ivy-settings.svg $(SYS_ICONS)/ivy-settings.svg"; \
 		$(SUDO) install -Dm644 resources/ivy-settings.svg "$(SYS_ICONS)/ivy-settings.svg"; \
 		$(SUDO) gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true; \
 	fi
+
+install-boot: apps
+	$(SUDO) ./scripts/ivy-setup-boot.sh
 
 update-all: build-ivy update
 
@@ -107,6 +140,7 @@ help:
 	@echo "  make build-ivy     - Build Ivy compositor (cargo build --release)"
 	@echo "  make apps          - Build all C companion apps in tools/"
 	@echo "  make install-user  - Build apps and install binaries/scripts/assets for current user"
+	@echo "  make install-boot  - Install silent boot, Plymouth 'ivy' theme, and greetd on TTY1 via sudo"
 	@echo "  make update        - Build apps, install for user, and sync $(OPT_DIR)/ + system icon via sudo"
 	@echo "  make update-all    - Rebuild compositor (cargo build --release) and run update"
 	@echo "  make clean         - Remove built companion app binaries from $(OUT_DIR)/"

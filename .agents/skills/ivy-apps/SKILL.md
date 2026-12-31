@@ -15,6 +15,7 @@ All native UI helpers are built with **GTK3** (`gtk+-3.0`) and **gtk-layer-shell
 | --- | --- | --- | --- |
 | `tools/ivy-app-menu.c` | `ivy-app-menu` | — | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
 | `tools/ivy-control-center.c` | `ivy-control-center` | `-lm` | macOS-style Control Center / media panel |
+| `tools/ivy-greeter.c` | `ivy-greeter` | `json-glib-1.0 -lm` | Fullscreen `greetd` graphical login greeter on TTY1 |
 | `tools/ivy-launchpad.c` | `ivy-launchpad` | `gio-unix-2.0` | Fullscreen app launcher overlay |
 | `tools/ivy-network-menu.c` | `ivy-network-menu` | `gio-unix-2.0` | Wi-Fi (`--wifi`, default) and Bluetooth (`--bluetooth`) popover |
 | `tools/ivy-screenshot.c` | `ivy-screenshot` | `-lm` | macOS-style screenshot toolbar & CLI (`--full`, `--area`, `--delay`, `--cursor`, `--no-sound`, `--output`) via `grim`/`slurp` with shutter sound |
@@ -29,6 +30,9 @@ gcc -O2 -Wall -Wextra tools/ivy-app-menu.c -o target/release/ivy-app-menu \
 
 gcc -O2 -Wall -Wextra tools/ivy-control-center.c -o target/release/ivy-control-center \
     $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
+
+gcc -O2 -Wall -Wextra tools/ivy-greeter.c -o target/release/ivy-greeter \
+    $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 json-glib-1.0) -lm
 
 gcc -O2 -Wall -Wextra tools/ivy-launchpad.c -o target/release/ivy-launchpad \
     $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
