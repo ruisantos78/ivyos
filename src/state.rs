@@ -332,6 +332,8 @@ pub struct IvyState<BackendData: Backend + 'static> {
     pub single_pixel_buffer_state: SinglePixelBufferState,
     pub fifo_manager_state: FifoManagerState,
     pub commit_timing_manager_state: CommitTimingManagerState,
+    pub screencopy_state: crate::screencopy::ScreencopyManagerState,
+    pub pending_screencopies: Vec<crate::screencopy::PendingScreencopy>,
 
     pub dnd_icon: Option<DndIcon>,
 
@@ -901,6 +903,7 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
         .expect("Failed to initialize the keyboard");
 
         let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(&dh);
+        let screencopy_state = crate::screencopy::ScreencopyManagerState::new::<Self>(&dh);
 
         IvyState {
             backend_data,
@@ -934,6 +937,8 @@ impl<BackendData: Backend + 'static> IvyState<BackendData> {
             single_pixel_buffer_state,
             fifo_manager_state,
             commit_timing_manager_state,
+            screencopy_state,
+            pending_screencopies: Vec::new(),
             dnd_icon: None,
             suppressed_keys: Vec::new(),
             physical_modifiers: PhysicalModifiers::default(),

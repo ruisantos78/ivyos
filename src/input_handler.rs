@@ -228,6 +228,29 @@ fn process_keyboard_shortcut(
         return Some(KeyAction::ShowInstalledAppsOverview);
     }
 
+    // Screenshots estilo macOS: Cmd+Shift+3 (tela), Cmd+Shift+4 (área), Cmd+Shift+5 (toolbar).
+    if logo && shift && !ctrl && !alt {
+        match keysym {
+            Keysym::_3 | Keysym::numbersign => {
+                return Some(KeyAction::Run("ivy-screenshot --full".into()));
+            }
+            Keysym::_4 | Keysym::dollar => {
+                return Some(KeyAction::Run("ivy-screenshot --area".into()));
+            }
+            Keysym::_5 | Keysym::percent => {
+                return Some(KeyAction::Run("ivy-screenshot".into()));
+            }
+            _ => {}
+        }
+    }
+    if keysym == Keysym::Print {
+        return Some(KeyAction::Run(if shift {
+            "ivy-screenshot --area".into()
+        } else {
+            "ivy-screenshot".into()
+        }));
+    }
+
     if macos_shortcuts {
         if let Some(action) = match_macos_app_shortcut(modifiers, keysym, keycode) {
             return Some(action);
