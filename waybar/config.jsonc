@@ -12,7 +12,7 @@
   "modules-right": ["tray", "clock", "custom/control-center", "custom/close"],
 
   "custom/apple": {
-    "format": " ",
+    "format": "☘︎",
     "tooltip": "Ivy Menu",
     "menu": "on-click",
     "menu-file": "$HOME/.config/ivy/waybar/menu.xml",
