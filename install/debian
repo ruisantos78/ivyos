@@ -54,7 +54,7 @@ PACKAGES=(
   # Compositor & build toolchain (Smithay system libs + -dev headers)
   build-essential git rustc cargo pkg-config curl
   libwayland-dev wayland-protocols libinput-dev seatd libseat-dev
-  libdrm-dev libgbm-dev libegl-dev libgl-dev libegl-wayland-dev libglvnd-dev
+  libdrm-dev libgbm-dev libegl-dev libgl-dev libglvnd-dev
   libxkbcommon-dev libpixman-1-dev libudev-dev
   # Native C companion apps
   libgtk-3-dev libgtk-layer-shell-dev libglib2.0-dev libjson-glib-dev librsvg2-dev
@@ -320,7 +320,23 @@ if [ "$SKIP_APT" -eq 1 ]; then
 else
   log "Installing packages with apt (this may take a while)..."
   run_tty sudo apt-get update
-  run_tty sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+  if ! run_tty sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"; then
+    # One unavailable package makes the bulk transaction fail with
+    # "Unable to locate package X" and installs nothing. Retry package
+    # by package so the rest still installs, and report what was skipped.
+    warn "bulk apt install failed; retrying package by package..."
+    FAILED_PACKAGES=()
+    for pkg in "${PACKAGES[@]}"; do
+      if ! run_tty sudo apt-get install -y --no-install-recommends "$pkg"; then
+        FAILED_PACKAGES+=("$pkg")
+        warn "could not install package: $pkg (continuing without it)"
+      fi
+    done
+    if [ "${#FAILED_PACKAGES[@]}" -gt 0 ]; then
+      warn "packages NOT installed (unavailable in your apt sources?): ${FAILED_PACKAGES[*]}"
+      warn "if any of those are build dependencies the cargo/gcc build will fail; check your apt sources and re-run this installer afterwards"
+    fi
+  fi
 fi
 
 
