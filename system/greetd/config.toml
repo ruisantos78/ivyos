@@ -1,0 +1,7 @@
+[terminal]
+# Run the graphical greeter exclusively on TTY1; TTY2-6 stay text gettys.
+vt = 1
+
+[default_session]
+command = "/opt/ivy/ivy-greeter-session"
+user = "greeter"

@@ -1,0 +1,172 @@
+# Ivy OS — Minimal Deep Graphite Plymouth theme
+# Official palette:
+#   Deep Graphite:   #1E232A (0.118, 0.137, 0.165)
+#   Ivy Green:       #1B5E34
+#   Rust Orange:     #D35400
+#   Aluminum Silver: #D3D8DC (0.827, 0.847, 0.863)
+
+Window.SetBackgroundTopColor(0.118, 0.137, 0.165);
+Window.SetBackgroundBottomColor(0.118, 0.137, 0.165);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+
+# Load and scale logo to ~280px (or proportionally on smaller/larger displays)
+logo_raw = Image("logo.png");
+target_logo_size = 280;
+if (screen_h < 600) {
+    target_logo_size = Math.Int(screen_h * 0.42);
+} else if (screen_h > 1080) {
+    target_logo_size = Math.Int(screen_h * 0.28);
+}
+logo_image = logo_raw.Scale(target_logo_size, target_logo_size);
+logo_sprite = Sprite(logo_image);
+logo_w = logo_image.GetWidth();
+logo_h = logo_image.GetHeight();
+logo_x = Math.Int(screen_w / 2 - logo_w / 2);
+logo_y = Math.Int(screen_h * 0.43 - logo_h / 2);
+logo_sprite.SetPosition(logo_x, logo_y, 10);
+
+# Progress bar below logo
+progress_box_image = Image("progress_box.png");
+progress_bar_full = Image("progress_bar.png");
+bar_w = progress_box_image.GetWidth();
+bar_h = progress_box_image.GetHeight();
+bar_x = Math.Int(screen_w / 2 - bar_w / 2);
+bar_y = logo_y + logo_h + 24;
+
+progress_box_sprite = Sprite(progress_box_image);
+progress_box_sprite.SetPosition(bar_x, bar_y, 10);
+
+progress_bar_sprite = Sprite();
+progress_bar_sprite.SetPosition(bar_x, bar_y, 11);
+
+# Mode detection (boot vs shutdown/reboot)
+mode = Plymouth.GetMode();
+is_indeterminate = (mode == "shutdown" || mode == "reboot" || mode == "suspend" || mode == "resume");
+anim_tick = 0;
+
+fun set_bar_fraction(fraction) {
+    if (fraction < 0) fraction = 0;
+    if (fraction > 1) fraction = 1;
+    fill_w = Math.Int(bar_w * fraction);
+    if (fill_w < 1) fill_w = 1;
+    cropped = progress_bar_full.Crop(0, 0, fill_w, bar_h);
+    progress_bar_sprite.SetImage(cropped);
+    progress_bar_sprite.SetPosition(bar_x, bar_y, 11);
+}
+
+fun boot_progress_cb(duration, progress) {
+    if (!is_indeterminate) {
+        set_bar_fraction(progress);
+    }
+}
+Plymouth.SetBootProgressFunction(boot_progress_cb);
+
+# Indeterminate sliding bar during shutdown/reboot so the screen feels alive
+slider_w = Math.Int(bar_w * 0.28);
+slider_image = progress_bar_full.Crop(0, 0, slider_w, bar_h);
+
+fun refresh_cb() {
+    if (is_indeterminate) {
+        anim_tick = anim_tick + 1;
+        travel = bar_w - slider_w;
+        phase = (anim_tick % 100) / 100.0;
+        # Smooth ping-pong cosine easing
+        pos = (1.0 - Math.Cos(phase * 6.2831853)) * 0.5;
+        offset_x = Math.Int(travel * pos);
+        progress_bar_sprite.SetImage(slider_image);
+        progress_bar_sprite.SetPosition(bar_x + offset_x, bar_y, 11);
+    }
+}
+Plymouth.SetRefreshFunction(refresh_cb);
+
+# Status message (only visible when Plymouth sends one)
+message_sprite = Sprite();
+message_sprite.SetPosition(screen_w / 2, bar_y + 24, 10);
+
+fun message_cb(text) {
+    if (text == "" || text == NULL) {
+        message_sprite.SetImage(NULL);
+        return;
+    }
+    msg_img = Image.Text(text, 0.827, 0.847, 0.863, 1.0, "Sans 10");
+    message_sprite.SetImage(msg_img);
+    message_sprite.SetPosition(
+        Math.Int(screen_w / 2 - msg_img.GetWidth() / 2),
+        bar_y + 24,
+        10
+    );
+}
+Plymouth.SetMessageFunction(message_cb);
+
+# Minimal password prompt support (e.g., LUKS disk unlock)
+prompt_sprite = Sprite();
+bullet_sprites = [];
+bullet_size = 8;
+bullet_gap = 6;
+
+fun clear_bullets() {
+    for (i = 0; i < 64; i++) {
+        if (bullet_sprites[i]) {
+            bullet_sprites[i].SetOpacity(0);
+        }
+    }
+}
+
+fun display_password_cb(prompt, bullets) {
+    progress_box_sprite.SetOpacity(0);
+    progress_bar_sprite.SetOpacity(0);
+
+    if (prompt && prompt != "") {
+        p_img = Image.Text(prompt, 0.827, 0.847, 0.863, 1.0, "Sans 11");
+        prompt_sprite.SetImage(p_img);
+        prompt_sprite.SetPosition(
+            Math.Int(screen_w / 2 - p_img.GetWidth() / 2),
+            bar_y - 4,
+            12
+        );
+        prompt_sprite.SetOpacity(1);
+    } else {
+        prompt_sprite.SetOpacity(0);
+    }
+
+    clear_bullets();
+    if (bullets > 32) bullets = 32;
+    total_w = bullets * (bullet_size + bullet_gap) - bullet_gap;
+    start_x = Math.Int(screen_w / 2 - total_w / 2);
+    bullet_y = bar_y + 26;
+
+    for (i = 0; i < bullets; i++) {
+        if (!bullet_sprites[i]) {
+            b_img = progress_bar_full.Crop(0, 0, bullet_size, bar_h);
+            bullet_sprites[i] = Sprite(b_img);
+        }
+        bullet_sprites[i].SetPosition(start_x + i * (bullet_size + bullet_gap), bullet_y, 12);
+        bullet_sprites[i].SetOpacity(1);
+    }
+}
+Plymouth.SetDisplayPasswordFunction(display_password_cb);
+
+fun display_normal_cb() {
+    prompt_sprite.SetOpacity(0);
+    clear_bullets();
+    progress_box_sprite.SetOpacity(1);
+    progress_bar_sprite.SetOpacity(1);
+}
+Plymouth.SetDisplayNormalFunction(display_normal_cb);
+
+fun quit_cb() {
+    logo_sprite.SetOpacity(0);
+    progress_box_sprite.SetOpacity(0);
+    progress_bar_sprite.SetOpacity(0);
+    message_sprite.SetOpacity(0);
+    prompt_sprite.SetOpacity(0);
+    clear_bullets();
+}
+Plymouth.SetQuitFunction(quit_cb);
+
+# Initialize bar state
+if (!is_indeterminate) {
+    set_bar_fraction(0.05);
+}
