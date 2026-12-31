@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(cd /home/ruisantos/projects/ivy && git status)",
-      "Bash(cd /home/ruisantos/projects/ivy && git add AGENTS.md Cargo.toml README.md src/ waybar/ branding/ fuzzel/ gtk/ resources/ tools/ .qwen/ config.example.toml opencode.json 2>&1)"
-    ]
-  }
-}
