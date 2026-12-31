@@ -25,6 +25,8 @@ impl<BackendData: Backend> XdgShellHandler for IvyState<BackendData> {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        self.window_created_at
+            .insert(surface.wl_surface().clone(), std::time::Instant::now());
         let window = Window::new_wayland_window(surface);
         debug!("new toplevel pending initial commit");
         self.pending_toplevels.push(window);
@@ -41,10 +43,18 @@ impl<BackendData: Backend> XdgShellHandler for IvyState<BackendData> {
         if let Some(parent_surf) = surface.parent() {
             if let Some(window) = self.window_for_surface(surface.wl_surface()) {
                 if !self.is_window_dialog(&window) {
-                    self.promote_window_to_dialog(&window, parent_surf);
+                    self.promote_window_to_dialog(&window, Some(parent_surf));
                 }
             }
         }
+    }
+
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.maybe_promote_late_dialog(surface.wl_surface());
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.maybe_promote_late_dialog(surface.wl_surface());
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

@@ -23,6 +23,8 @@ BOOT_FLAGS=(
     "loglevel=3"
     "rd.udev.log_level=3"
     "vt.global_cursor_default=0"
+)
+REMOVE_BOOT_FLAGS=(
     "i915.fastboot=1"
 )
 
@@ -137,9 +139,6 @@ run_cmd install -m644 "$REPO_ROOT/branding/ivy-avatar-pamela.png" "$OPT_DIR/avat
 if [[ -f "$REPO_ROOT/branding/ivy-wallpaper-gotham.png" ]]; then
     run_cmd install -m644 "$REPO_ROOT/branding/ivy-wallpaper-gotham.png" "$OPT_DIR/wallpaper-gotham.png"
 fi
-if [[ -f "$REPO_ROOT/branding/ivy-boot-splash.bmp" ]]; then
-    run_cmd install -m644 "$REPO_ROOT/branding/ivy-boot-splash.bmp" "$OPT_DIR/splash-ivy.bmp"
-fi
 
 log "3/8 Installing Plymouth theme 'ivy' into $PLYMOUTH_THEME_DIR..."
 run_cmd install -d "$PLYMOUTH_THEME_DIR"
@@ -158,12 +157,12 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     printf '[dry-run] Ensure i915 is in MODULES=(...) in /etc/mkinitcpio.conf\n'
     printf '[dry-run] Ensure plymouth is in HOOKS=(...) after kms (or udev) in /etc/mkinitcpio.conf\n'
     if [[ -f /etc/kernel/cmdline ]]; then
-        printf '[dry-run] Backup /etc/kernel/cmdline and append missing flags: %s\n' "${BOOT_FLAGS[*]}"
+        printf '[dry-run] Backup /etc/kernel/cmdline, append missing flags (%s), and remove deprecated flags (%s)\n' "${BOOT_FLAGS[*]}" "${REMOVE_BOOT_FLAGS[*]}"
     fi
     shopt -s nullglob
     for preset in /etc/mkinitcpio.d/*.preset; do
         if grep -qE '^[[:space:]]*default_uki=' "$preset"; then
-            printf '[dry-run] Backup %s and set default_options --splash %s/splash-ivy.bmp\n' "$preset" "$OPT_DIR"
+            printf '[dry-run] Backup %s and strip any --splash option from default_options (Plymouth handles splash cleanly)\n' "$preset"
         fi
     done
     shopt -u nullglob
@@ -206,12 +205,13 @@ PY
 
     if [[ -f /etc/kernel/cmdline ]]; then
         backup_once /etc/kernel/cmdline
-        python3 - "${BOOT_FLAGS[@]}" <<'PY'
+        python3 - "${BOOT_FLAGS[*]}" "${REMOVE_BOOT_FLAGS[*]}" <<'PY'
 import pathlib, sys
 p = pathlib.Path("/etc/kernel/cmdline")
-flags = sys.argv[1:]
-tokens = p.read_text().split()
-for f in flags:
+add_flags = sys.argv[1].split()
+remove_flags = set(sys.argv[2].split())
+tokens = [t for t in p.read_text().split() if t not in remove_flags]
+for f in add_flags:
     if f not in tokens:
         tokens.append(f)
 p.write_text(" ".join(tokens) + "\n")
@@ -225,32 +225,20 @@ PY
     for preset in "${presets[@]}"; do
         if grep -qE '^[[:space:]]*default_uki=' "$preset"; then
             backup_once "$preset"
-            python3 - "$preset" "$OPT_DIR/splash-ivy.bmp" <<'PY'
+            python3 - "$preset" <<'PY'
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
-splash_path = sys.argv[2]
 text = p.read_text()
 
-def patch_options(match):
-    opts = match.group(1)
-    if re.search(r'--splash\s+\S+', opts):
-        opts = re.sub(r'--splash\s+\S+', f'--splash {splash_path}', opts)
-    else:
-        opts = (opts.strip() + f' --splash {splash_path}').strip()
+def strip_splash(match):
+    opts = re.sub(r'\s*--splash\s+\S+', '', match.group(1)).strip()
+    opts = re.sub(r'\s+', ' ', opts)
     return f'default_options="{opts}"'
 
-new_text, n = re.subn(r'^default_options="([^"]*)"', patch_options, text, count=1, flags=re.M)
-if n == 0:
-    new_text = re.sub(
-        r'^(default_uki=.*)$',
-        rf'\1\ndefault_options="--splash {splash_path}"',
-        text,
-        count=1,
-        flags=re.M,
-    )
+new_text = re.sub(r'^default_options="([^"]*)"', strip_splash, text, count=1, flags=re.M)
 p.write_text(new_text)
 PY
-            log "Updated UKI preset splash: $preset -> $OPT_DIR/splash-ivy.bmp"
+            log "Removed UKI preset --splash from $preset (Plymouth handles splash cleanly)"
         fi
     done
 fi
@@ -259,7 +247,7 @@ run_cmd mkinitcpio -P
 log "6/8 Configuring systemd-boot silent boot (timeout 0 + quiet splash cmdline)..."
 if [[ "$DRY_RUN" -eq 1 ]]; then
     printf '[dry-run] Set timeout 0 in /boot/loader/loader.conf (with backup)\n'
-    printf '[dry-run] Append missing flags to primary /boot/loader/entries/*.conf: %s\n' "${BOOT_FLAGS[*]}"
+    printf '[dry-run] Update primary /boot/loader/entries/*.conf: append missing (%s), remove deprecated (%s)\n' "${BOOT_FLAGS[*]}" "${REMOVE_BOOT_FLAGS[*]}"
 else
     if [[ -f /boot/loader/loader.conf ]]; then
         backup_once /boot/loader/loader.conf
@@ -284,22 +272,23 @@ PY
     for entry in "${entries[@]}"; do
         [[ "$entry" == *fallback*.conf ]] && continue
         backup_once "$entry"
-        python3 - "$entry" "${BOOT_FLAGS[@]}" <<'PY'
+        python3 - "$entry" "${BOOT_FLAGS[*]}" "${REMOVE_BOOT_FLAGS[*]}" <<'PY'
 import pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
-flags = sys.argv[2:]
+add_flags = sys.argv[2].split()
+remove_flags = set(sys.argv[3].split())
 text = p.read_text()
 
 def patch_options(match):
-    tokens = match.group(1).split()
-    for f in flags:
+    tokens = [t for t in match.group(1).split() if t not in remove_flags]
+    for f in add_flags:
         if f not in tokens:
             tokens.append(f)
     return "options " + " ".join(tokens)
 
 new_text, n = re.subn(r'^options\s+(.*)$', patch_options, text, count=1, flags=re.M)
 if n == 0:
-    new_text = text.rstrip("\n") + "\noptions " + " ".join(flags) + "\n"
+    new_text = text.rstrip("\n") + "\noptions " + " ".join(add_flags) + "\n"
 p.write_text(new_text)
 PY
         log "Updated boot entry: $entry"
