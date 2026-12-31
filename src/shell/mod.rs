@@ -1213,6 +1213,7 @@ impl<BackendData: Backend> IvyState<BackendData> {
                 .unwrap_or(0);
             self.show_window_preview = true;
             self.overview_selected = Some(initial_idx);
+            self.set_keyboard_focus(None);
             self.remap_overview_windows();
             self.ensure_overview_selected_visible();
         } else {
