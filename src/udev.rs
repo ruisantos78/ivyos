@@ -263,7 +263,7 @@ pub fn run_udev(config: crate::config::Config) {
     /*
      * Initialize the compositor
      */
-    let primary_gpu = if let Ok(var) = std::env::var("IVY_DRM_DEVICE") {
+    let mut primary_gpu = if let Ok(var) = std::env::var("IVY_DRM_DEVICE") {
         DrmNode::from_path(var).expect("Invalid drm device path")
     } else {
         primary_gpu(session.seat())
@@ -412,9 +412,20 @@ pub fn run_udev(config: crate::config::Config) {
 
     if let Some((device_id, path)) = primary_device {
         let node = DrmNode::from_dev_id(device_id).expect("failed to get primary node");
-        state
+        let render_node = state
             .device_added(node, path)
             .expect("failed to initialize primary node");
+        // The renderer is registered under the node returned by
+        // try_get_render_node() (or the primary node itself as fallback
+        // for software devices). Point primary_gpu at that node so the
+        // single_renderer(&primary_gpu) lookups below find it — on
+        // hardware this is already the render node selected above.
+        if let Some(render_node) = render_node {
+            // Both copies: the local one is used for the
+            // single_renderer/dmabuf-feedback setup just below.
+            primary_gpu = render_node;
+            state.backend_data.primary_gpu = render_node;
+        }
     }
 
     let primary_device_id = primary_device.map(|(device_id, _)| device_id);
@@ -786,7 +797,7 @@ fn get_surface_dmabuf_feedback(
 }
 
 impl IvyState<UdevData> {
-    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<(), DeviceAddError> {
+    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<Option<DrmNode>, DeviceAddError> {
         // Try to open the device
         let fd = self
             .backend_data
@@ -826,7 +837,27 @@ impl IvyState<UdevData> {
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
 
             if egl_device.is_software() {
-                return Err(DeviceAddError::NoRenderNode);
+                // Software EGL (llvmpipe) is fine as a fallback when this
+                // is the primary GPU — e.g. virtio-gpu in a VM without a
+                // hardware-backed render node. Rejecting it here leaves
+                // the primary device with no renderer at all
+                // (PrimaryGpuMissing). Secondary software devices still
+                // fall back to the primary GPU's renderer.
+                // NOTE: dev_id() is the raw dev_t, which differs between
+                // node types of the same GPU (card0 minor 0 vs renderD128
+                // minor 128), so compare after converting the primary GPU
+                // to this device's node type.
+                let is_primary = self
+                    .backend_data
+                    .primary_gpu
+                    .node_with_type(node.ty())
+                    .and_then(|node| node.ok())
+                    .map(|primary| primary == node)
+                    .unwrap_or_else(|| node.dev_id() == self.backend_data.primary_gpu.dev_id());
+                if !is_primary {
+                    return Err(DeviceAddError::NoRenderNode);
+                }
+                warn!("Primary GPU has no hardware EGL device; using software rendering");
             }
 
             let render_node = egl_device.try_get_render_node().ok().flatten().unwrap_or(node);
@@ -912,7 +943,7 @@ impl IvyState<UdevData> {
 
         self.device_changed(node);
 
-        Ok(())
+        Ok(render_node)
     }
 
     fn connector_connected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
