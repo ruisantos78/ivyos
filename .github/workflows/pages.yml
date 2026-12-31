@@ -1,0 +1,42 @@
+# Publishes install/arch at https://ruisantos78.github.io/ivy-os/install/arch
+#
+# Prerequisites (one time, on the GitHub mirror "ruisantos78/ivy-os"):
+#   Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
+# The published site contains only install/arch, nothing else from the repo.
+name: Deploy install script (GitHub Pages)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "install/arch"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Assemble minimal site (install/arch only)
+        run: |
+          mkdir -p _site/install
+          cp install/arch _site/install/arch
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

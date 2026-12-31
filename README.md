@@ -18,6 +18,40 @@ mascot).
 
 ---
 
+## One-Liner Installer (Arch Linux)
+
+On a fresh Arch install, run (as your normal user — the script uses `sudo`
+itself, do not run it as root):
+
+```sh
+curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash
+```
+
+This automates every step below: `pacman -Syu --needed` for all packages,
+user groups, `seatd`/`NetworkManager`/`bluetooth`/PipeWire services,
+`git clone` (or `git pull --ff-only` if already cloned), `make update-all`,
+the `/usr/local/bin/ivy` symlink, and the starter configs in
+`~/.config/ivy/`. Existing config files are kept unless you pass
+`--overwrite-config` (the old files are backed up to `*.bak.<timestamp>`).
+Log out and back in afterwards so the new group memberships take effect.
+
+Preview the commands first, or adjust the checkout:
+
+```sh
+curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --dry-run
+curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --install-dir ~/ivyos --branch master
+```
+
+> The `github.io` URL requires this repo to be mirrored to GitHub as
+> `ruisantos78/ivy-os` with Pages enabled (source: GitHub Actions — see
+> `.github/workflows/pages.yml`, which publishes only `install/arch`).
+> Until then, the same script is served from the canonical Gitea remote:
+> `curl -fsSL https://git.rscs.pt/ruisantos/ivyos/raw/branch/master/install/arch | bash`
+
+The manual steps below do exactly the same thing, step by step.
+
+---
+
 ## Prerequisites (Arch Linux)
 
 Install all required build, compositor, companion app, audio, network, and

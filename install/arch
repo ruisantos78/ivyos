@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# Ivy OS installer for Arch Linux.
+#
+#   curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash
+#   curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --dry-run
+#
+# Automates the "Prerequisites" + "Quick Start" sections of README.md:
+#   1. pacman -Syu --needed <build, compositor, shell, audio, network packages>
+#   2. usermod -aG video,input,seat,audio "$USER"
+#   3. systemctl enable --now seatd NetworkManager bluetooth
+#      systemctl --user enable --now pipewire pipewire-pulse wireplumber
+#   4. git clone (or git pull --ff-only) into the install directory
+#   5. make update-all            (cargo build + install-user + sync /opt/ivy/)
+#   6. sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+#   7. Copy starter configs to ~/.config/ivy/ (existing files are kept
+#      unless --overwrite-config is given)
+#
+# Run it as your normal user, NOT as root: it uses sudo itself and
+# `make install-user` must install into your own $HOME.
+#
+# Environment overrides: IVY_REPO_URL, IVY_BRANCH, IVY_INSTALL_DIR.
+
+set -euo pipefail
+
+REPO_URL="${IVY_REPO_URL:-https://git.rscs.pt/ruisantos/ivyos.git}"
+BRANCH="${IVY_BRANCH:-master}"
+BRANCH_SET=0
+[ -n "${IVY_BRANCH:-}" ] && BRANCH_SET=1
+INSTALL_DIR="${IVY_INSTALL_DIR:-${HOME:-}/projects/ivyos}"
+
+DRY_RUN=0
+ASSUME_YES=0
+FORCE_OS=0
+SKIP_PACMAN=0
+SKIP_GROUPS=0
+SKIP_SERVICES=0
+SKIP_BUILD=0
+OVERWRITE_CONFIG=0
+
+# Keep prompts (sudo password, pacman questions) working when this script
+# itself arrives on stdin via `curl | bash`: interactive commands are
+# redirected from /dev/tty instead of consuming the script stream.
+export GIT_TERMINAL_PROMPT=0
+
+PACKAGES=(
+  # Compositor & build toolchain
+  rust git base-devel pkgconf
+  wayland wayland-protocols libinput seatd
+  mesa libdrm libglvnd egl-wayland libxkbcommon pixman
+  # Native C companion apps
+  gtk3 gtk-layer-shell glib2 json-glib librsvg
+  # Shell, media & scripts
+  foot waybar fuzzel brightnessctl playerctl alsa-utils
+  pipewire pipewire-pulse wireplumber
+  networkmanager bluez bluez-utils python
+)
+
+usage() {
+  cat <<'EOF'
+Ivy OS installer for Arch Linux
+
+Usage:
+  curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- [options]
+  ./install/arch [options]
+
+Options:
+  --dry-run            Print every command without executing anything
+  --yes, -y            Do not ask for confirmation; pacman gets --noconfirm
+  --branch NAME        Branch to clone/check out (default: master)
+  --repo-url URL       Repository URL (default: https://git.rscs.pt/ruisantos/ivyos.git)
+  --install-dir PATH   Checkout directory (default: ~/projects/ivyos)
+  --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
+  --skip-pacman        Skip the pacman install/upgrade step
+  --skip-groups        Skip adding the user to video,input,seat,audio
+  --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
+  --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
+  --force-os           Continue even if /etc/os-release does not look Arch-based
+  -h, --help           Show this help
+
+Environment overrides: IVY_REPO_URL, IVY_BRANCH, IVY_INSTALL_DIR
+EOF
+}
+
+log()  { printf '[ivy-install] %s\n' "$*"; }
+warn() { printf '[ivy-install] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[ivy-install] ERROR: %s\n' "$*" >&2; exit 1; }
+
+print_cmd() {
+  printf '+'
+  printf ' %q' "$@"
+  printf '\n'
+}
+
+# Run a command, or only print it in dry-run mode.
+run() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd "$@"
+    return 0
+  fi
+  log "+ $*"
+  "$@"
+}
+
+# Run a command reading interactive input from /dev/tty, so that
+# `curl | bash` (stdin = this script) still works for sudo/pacman prompts.
+run_tty() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd "$@"
+    return 0
+  fi
+  log "+ $*"
+  if [ -r /dev/tty ]; then
+    "$@" </dev/tty
+  else
+    "$@"
+  fi
+}
+
+# Like run/run_tty, but a failure is a warning, not fatal (optional
+# system services vary from machine to machine).
+run_warn() {
+  local tty="$1"; shift
+  if [ "$tty" -eq 1 ]; then
+    run_tty "$@" || warn "failed (continuing): $*"
+  else
+    run "$@" || warn "failed (continuing): $*"
+  fi
+}
+
+is_arch_based() {
+  command -v pacman >/dev/null 2>&1 || return 1
+  [ -f /etc/arch-release ] && return 0
+  [ -r /etc/os-release ] && grep -Eq '^(ID|ID_LIKE)=[^#]*arch' /etc/os-release
+}
+
+confirm() {
+  [ "$ASSUME_YES" -eq 1 ] && return 0
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  [ -r /dev/tty ] || die "no terminal available; re-run with --yes in non-interactive mode"
+  local answer=""
+  read -r -p "[ivy-install] Proceed with the installation described above? [y/N] " answer </dev/tty || die "aborted (no confirmation read from terminal)"
+  case "$answer" in
+    y|Y|yes|YES) ;;
+    *) die "aborted by user" ;;
+  esac
+}
+
+copy_config() {
+  # copy_config <src> <dst> <mode> — preserves existing files unless
+  # --overwrite-config was given (then a timestamped backup is made).
+  local src="$1" dst="$2" mode="$3"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd mkdir -p "$(dirname -- "$dst")"
+    print_cmd install -m"$mode" -- "$src" "$dst"
+    return 0
+  fi
+  [ -f "$src" ] || { warn "missing source file, skipping: $src"; return 0; }
+  run mkdir -p "$(dirname -- "$dst")"
+  if [ -e "$dst" ]; then
+    if cmp -s -- "$src" "$dst"; then
+      log "up to date: $dst"
+      return 0
+    fi
+    if [ "$OVERWRITE_CONFIG" -ne 1 ]; then
+      warn "keeping existing file (pass --overwrite-config to replace): $dst"
+      return 0
+    fi
+    local backup="${dst}.bak.$(date +%Y%m%d%H%M%S)"
+    run cp -p -- "$dst" "$backup"
+    log "backup of previous file: $backup"
+  fi
+  run install -m"$mode" -- "$src" "$dst"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --yes|-y) ASSUME_YES=1 ;;
+    --branch)
+      [ $# -ge 2 ] || die "--branch needs a value"
+      BRANCH="$2"; BRANCH_SET=1; shift ;;
+    --branch=*) BRANCH="${1#--branch=}"; BRANCH_SET=1 ;;
+    --repo-url)
+      [ $# -ge 2 ] || die "--repo-url needs a value"
+      REPO_URL="$2"; shift ;;
+    --repo-url=*) REPO_URL="${1#--repo-url=}" ;;
+    --install-dir)
+      [ $# -ge 2 ] || die "--install-dir needs a value"
+      INSTALL_DIR="$2"; shift ;;
+    --install-dir=*) INSTALL_DIR="${1#--install-dir=}" ;;
+    --overwrite-config) OVERWRITE_CONFIG=1 ;;
+    --skip-pacman) SKIP_PACMAN=1 ;;
+    --skip-groups) SKIP_GROUPS=1 ;;
+    --skip-services) SKIP_SERVICES=1 ;;
+    --skip-build) SKIP_BUILD=1 ;;
+    --force-os) FORCE_OS=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option: $1 (try --help)" ;;
+  esac
+  shift
+done
+
+[ -n "${HOME:-}" ] || die 'HOME is not set'
+case "$INSTALL_DIR" in
+  '~/'*) INSTALL_DIR="$HOME/${INSTALL_DIR#'~/'}" ;;
+esac
+
+# ---------------------------------------------------------------- checks
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+  die "run this as your normal user, not as root (it uses sudo itself, and 'make install-user' must target your \$HOME)"
+fi
+
+if ! is_arch_based; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    warn "not an Arch-based system (dry-run only, continuing simulation)"
+  elif [ "$FORCE_OS" -ne 1 ]; then
+    die "this installer targets Arch Linux (pacman not found or /etc/os-release is not Arch-based); use --force-os to override"
+  else
+    warn "continuing without Arch check (--force-os)"
+  fi
+fi
+
+if [ "$DRY_RUN" -eq 0 ]; then
+  command -v sudo >/dev/null 2>&1 || die "sudo not found; install sudo or run the README steps manually"
+  command -v git >/dev/null 2>&1 || [ "$SKIP_PACMAN" -eq 0 ] || die "git not found and pacman step skipped; cannot clone the repository"
+fi
+
+CURRENT_USER="$(id -un)"
+
+log "Ivy OS installer"
+log "  repo:        $REPO_URL (branch: $BRANCH)"
+log "  install dir: $INSTALL_DIR"
+log "  user:        $CURRENT_USER"
+[ "$DRY_RUN" -eq 1 ] && log "  mode:        DRY RUN — nothing will be executed"
+
+confirm
+
+# ------------------------------------------------------------ 1. packages
+if [ "$SKIP_PACMAN" -eq 1 ]; then
+  warn "skipping pacman step (--skip-pacman)"
+else
+  log "Installing/upgrading packages with pacman (this may take a while)..."
+  PACMAN=(sudo pacman -Syu --needed)
+  [ "$ASSUME_YES" -eq 1 ] && PACMAN+=(--noconfirm)
+  PACMAN+=("${PACKAGES[@]}")
+  run_tty "${PACMAN[@]}"
+fi
+
+# --------------------------------------------------------------- 2. groups
+if [ "$SKIP_GROUPS" -eq 1 ]; then
+  warn "skipping group step (--skip-groups)"
+else
+  log "Adding $CURRENT_USER to video,input,seat,audio (log out and back in afterwards)..."
+  run_warn 0 sudo usermod -aG video,input,seat,audio "$CURRENT_USER"
+fi
+
+# ------------------------------------------------------------- 3. services
+if [ "$SKIP_SERVICES" -eq 1 ]; then
+  warn "skipping services step (--skip-services)"
+else
+  log "Enabling system services (seatd is only needed when not using logind)..."
+  run_warn 0 sudo systemctl enable --now seatd
+  run_warn 0 sudo systemctl enable --now NetworkManager
+  run_warn 0 sudo systemctl enable --now bluetooth
+  log "Enabling the user PipeWire audio stack..."
+  run_warn 0 systemctl --user enable --now pipewire pipewire-pulse wireplumber
+fi
+
+# ----------------------------------------------------------- 4. clone/update
+log "Fetching the Ivy sources into $INSTALL_DIR ..."
+if [ "$DRY_RUN" -eq 1 ]; then
+  if [ -d "$INSTALL_DIR/.git" ]; then
+    print_cmd git -C "$INSTALL_DIR" pull --ff-only
+  else
+    print_cmd git clone --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
+  fi
+elif [ -d "$INSTALL_DIR/.git" ]; then
+  if [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
+    warn "checkout at $INSTALL_DIR has local changes; skipping pull and building it as-is"
+  else
+    if [ "$BRANCH_SET" -eq 1 ]; then
+      run_tty git -C "$INSTALL_DIR" checkout "$BRANCH"
+    fi
+    run_tty git -C "$INSTALL_DIR" pull --ff-only
+  fi
+elif [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A -- "$INSTALL_DIR" 2>/dev/null)" ]; then
+  die "$INSTALL_DIR already exists and is not a git checkout; choose another --install-dir (nothing was deleted)"
+else
+  run mkdir -p "$(dirname -- "$INSTALL_DIR")"
+  run_tty git clone --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
+fi
+
+# -------------------------------------------------- 5. build + install (/opt/ivy)
+if [ "$SKIP_BUILD" -eq 1 ]; then
+  warn "skipping build step (--skip-build)"
+else
+  log "Building the compositor and companion apps, installing for $CURRENT_USER and syncing /opt/ivy/ (make update-all)..."
+  run_tty make -C "$INSTALL_DIR" update-all
+
+  log "Exposing the launcher as 'ivy' on PATH..."
+  run_tty sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
+fi
+
+# ------------------------------------------------------------- 6. configs
+log "Installing starter configuration into ~/.config/ivy/ ..."
+copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 644
+copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
+copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
+copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
+
+# ------------------------------------------------------------------- done
+if [ "$DRY_RUN" -eq 1 ]; then
+  log "Dry run complete — nothing was changed. Re-run without --dry-run to install."
+  exit 0
+fi
+
+cat <<EOF
+
+[ivy-install] Done. Next steps:
+  1. Log out and back in so the video/input/seat/audio groups take effect.
+  2. Start Ivy on the TTY:        ivy
+     ...or nested for testing:    ivy --winit
+  3. Config: ~/.config/ivy/config.toml  (existing files were preserved;
+     re-run with --overwrite-config to reset them to the shipped defaults)
+EOF
