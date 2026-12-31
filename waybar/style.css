@@ -14,9 +14,12 @@ window#waybar {
 #custom-apple {
   margin: 2px 2px 2px 6px;
   padding: 0 10px;
+  min-width: 18px;
   border-radius: 6px;
-  font-family: "DejaVu Sans", "Adwaita Sans", "Noto Sans", sans-serif; /* ♠ U+2660 */
-  font-size: 15px;
+  background-image: url("icons/ivy-logo.svg");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 17px 17px;
   transition: background-color 120ms ease;
 }
 

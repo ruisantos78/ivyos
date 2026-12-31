@@ -11,7 +11,7 @@ choice=$(printf '%s\n' \
     "Screenshot" \
     "Close Application" \
     "—" \
-    "Quit Ivy" \
+    "Logout" \
     "Shut Down" \
     "Restart" \
     | fuzzel --dmenu --anchor top-left --y-margin 30 --width 26 --lines 11 \
@@ -25,7 +25,7 @@ case "$choice" in
     Spotlight) ivy-spotlight >/dev/null 2>&1 & ;;
     Screenshot) ivy-screenshot >/dev/null 2>&1 & ;;
     "Close Application") ivy ctl close-focused ;;
-    "Quit Ivy") ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real ;;
+    Logout) ivy ctl quit || pkill -TERM -x ivy || pkill -TERM -x ivy.real ;;
     "Shut Down") systemctl poweroff ;;
     Restart) systemctl reboot ;;
 esac
