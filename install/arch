@@ -52,7 +52,7 @@ PACKAGES=(
   # Shell, media & scripts
   foot waybar fuzzel brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
-  networkmanager bluez bluez-utils python
+  networkmanager bluez bluez-utils python ttf-dejavu
 )
 
 usage() {
@@ -70,7 +70,7 @@ Options:
   --repo-url URL       Repository URL (default: https://github.com/ruisantos78/ivyos.git)
   --install-dir PATH   Checkout directory (default: ~/projects/ivyos)
   --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
-  --skip-pacman        Skip the pacman install/upgrade step
+  --skip-pacman        Skip the pacman install/upgrade step (alias: --skip-apt)
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
@@ -189,7 +189,7 @@ while [ $# -gt 0 ]; do
       INSTALL_DIR="$2"; shift ;;
     --install-dir=*) INSTALL_DIR="${1#--install-dir=}" ;;
     --overwrite-config) OVERWRITE_CONFIG=1 ;;
-    --skip-pacman) SKIP_PACMAN=1 ;;
+    --skip-pacman|--skip-apt) SKIP_PACMAN=1 ;;
     --skip-groups) SKIP_GROUPS=1 ;;
     --skip-services) SKIP_SERVICES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
@@ -243,7 +243,26 @@ else
   PACMAN=(sudo pacman -Syu --needed)
   [ "$ASSUME_YES" -eq 1 ] && PACMAN+=(--noconfirm)
   PACMAN+=("${PACKAGES[@]}")
-  run_tty "${PACMAN[@]}"
+  if ! run_tty "${PACMAN[@]}"; then
+    # One unavailable package makes the bulk transaction fail and
+    # installs nothing. Retry package by package so the rest still
+    # installs, and report what was skipped (mirrors install/debian).
+    warn "bulk pacman install failed; retrying package by package..."
+    FAILED_PACKAGES=()
+    for pkg in "${PACKAGES[@]}"; do
+      PKG_CMD=(sudo pacman -Syu --needed)
+      [ "$ASSUME_YES" -eq 1 ] && PKG_CMD+=(--noconfirm)
+      PKG_CMD+=("$pkg")
+      if ! run_tty "${PKG_CMD[@]}"; then
+        FAILED_PACKAGES+=("$pkg")
+        warn "could not install package: $pkg (continuing without it)"
+      fi
+    done
+    if [ "${#FAILED_PACKAGES[@]}" -gt 0 ]; then
+      warn "packages NOT installed (unavailable in your repos?): ${FAILED_PACKAGES[*]}"
+      warn "if any of those are build dependencies the cargo/gcc build will fail; check your mirrors/repo setup and re-run this installer afterwards"
+    fi
+  fi
 fi
 
 # --------------------------------------------------------------- 2. groups
@@ -307,6 +326,8 @@ copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 6
 copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
 copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
 copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
+copy_config "$INSTALL_DIR/waybar/menu.xml"     "$HOME/.config/ivy/waybar/menu.xml" 644
+copy_config "$INSTALL_DIR/fuzzel/fuzzel.ini"   "$HOME/.config/fuzzel/fuzzel.ini" 644
 
 # ------------------------------------------------------------------- done
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -58,10 +58,12 @@ Debian package names via `apt-get`:
 curl -fsSL https://ruisantos78.github.io/ivyos/install/debian | bash
 ```
 
-Smithay 0.7 needs `rustc >= 1.80.1`: Debian 13's apt rustc (1.85) is fine,
-but on Debian 12 / Ubuntu 24.04 the Debian installer detects the older
-rustc and installs Rust per-user via [rustup](https://rustup.rs) into
-`~/.cargo` instead (skip with `--skip-rustup`).
+The locked dependencies need `rustc >= 1.86.0` (`calloop 0.14.5`,
+`wayland-protocols 0.32.13`; Smithay itself only needs 1.80.1), which is
+newer than the apt rustc in Debian 12/13 (1.63/1.85) and Ubuntu 24.04, so
+the Debian installer detects the older rustc and installs Rust per-user
+via [rustup](https://rustup.rs) into `~/.cargo` instead (skip with
+`--skip-rustup`).
 
 The manual steps below do exactly the same thing, step by step.
 
@@ -124,9 +126,10 @@ make update-all
 sudo ln -sf /opt/ivy/ivy.sh /usr/local/bin/ivy
 
 # 4. Copy starter configuration files
-mkdir -p ~/.config/ivy/waybar
+mkdir -p ~/.config/ivy/waybar ~/.config/fuzzel
 cp config.example.toml ~/.config/ivy/config.toml
-cp waybar/config.jsonc waybar/style.css waybar/menu.sh ~/.config/ivy/waybar/
+cp waybar/config.jsonc waybar/style.css waybar/menu.sh waybar/menu.xml ~/.config/ivy/waybar/
+cp fuzzel/fuzzel.ini ~/.config/fuzzel/fuzzel.ini
 chmod +x ~/.config/ivy/waybar/menu.sh
 ```
 
@@ -243,7 +246,7 @@ Settings panes (9 sections):
 | `tools/ivy-app-menu.c` | `ivy-app-menu` | macOS-style active app dropdown menu (File/Edit/View/Window/Quit) |
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
-| `scripts/ivy-ai.py` | `ivy-ai` | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
+| `scripts/ivy-ai.py` | `ivy-ai` (alias `pamela`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
 
 Reference configs for **Walker + Elephant + Pamela** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:

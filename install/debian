@@ -8,8 +8,10 @@
 # with apt in place of pacman:
 #   1. apt-get update && apt-get install -y <build, compositor, shell,
 #      audio, network packages (Debian package names)>
-#      Smithay 0.7 needs rustc >= 1.80.1; when the distro rustc is older
-#      (e.g. Debian 12, Ubuntu 24.04) Rust is installed per-user via rustup.
+#      The locked dependencies need rustc >= 1.86.0 (calloop 0.14.5 and
+#      wayland-protocols 0.32.13; Smithay itself only needs 1.80.1), which
+#      is newer than Debian 12/13 and Ubuntu 24.04 apt rustc, so in those
+#      cases Rust is installed per-user via rustup.
 #   2. usermod -aG video,input,seat,audio "$USER"
 #   3. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber
@@ -54,14 +56,14 @@ PACKAGES=(
   # Compositor & build toolchain (Smithay system libs + -dev headers)
   build-essential git rustc cargo pkg-config curl
   libwayland-dev wayland-protocols libinput-dev seatd libseat-dev
-  libdrm-dev libgbm-dev libegl-dev libgl-dev libegl-wayland-dev libglvnd-dev
+  libdrm-dev libgbm-dev libegl-dev libgl-dev libglvnd-dev
   libxkbcommon-dev libpixman-1-dev libudev-dev
   # Native C companion apps
   libgtk-3-dev libgtk-layer-shell-dev libglib2.0-dev libjson-glib-dev librsvg2-dev
   # Shell, media & scripts
   foot waybar fuzzel brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
-  network-manager bluez python3
+  network-manager bluez python3 fonts-dejavu-core
 )
 
 usage() {
@@ -81,7 +83,7 @@ Options:
   --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
   --skip-apt           Skip the apt-get update/install step (alias: --skip-pacman)
   --skip-rustup        Do not install Rust via rustup when the distro rustc
-                       is older than 1.80.1 (the cargo build will then likely fail)
+                       is older than 1.86.0 (the cargo build will then likely fail)
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
@@ -153,24 +155,28 @@ is_debian_based() {
 }
 
 rust_version_ok() {
-  # Smithay 0.7.1 declares rust-version = 1.80.1
+  # Minimum rustc required by the locked dependency tree: calloop 0.14.5
+  # and wayland-protocols 0.32.13 declare rust-version 1.86.0 (Smithay
+  # 0.7.1 itself only needs 1.80.1). Raise this when Cargo.lock bumps
+  # dependencies past a newer MSRV — cargo aborts with
+  # "rustc X is not supported by the following packages: ...".
   command -v rustc >/dev/null 2>&1 || return 1
   local v major minor patch
   v=$(rustc --version 2>/dev/null | sed -n 's/.*rustc \([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p')
   [ -n "$v" ] || return 1
   read -r major minor patch <<<"$v"
   [ "$major" -gt 1 ] && return 0
-  [ "$major" -eq 1 ] && [ "$minor" -gt 80 ] && return 0
-  [ "$major" -eq 1 ] && [ "$minor" -eq 80 ] && [ "$patch" -ge 1 ] && return 0
+  [ "$major" -eq 1 ] && [ "$minor" -gt 86 ] && return 0
+  [ "$major" -eq 1 ] && [ "$minor" -eq 86 ] && [ "$patch" -ge 0 ] && return 0
   return 1
 }
 
 ensure_rust() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "Checking rustc >= 1.80.1 (installing Rust per-user via rustup into ~/.cargo if the distro rustc is older)..."
+    log "Checking rustc >= 1.86.0 (installing Rust per-user via rustup into ~/.cargo if the distro rustc is older)..."
     print_cmd rustc --version
     print_cmd curl -fsSL https://sh.rustup.rs -o "${TMPDIR:-/tmp}/ivy-rustup-init.sh"
-    print_cmd sh "${TMPDIR:-/tmp}/ivy-rustup-init.sh" -- -y --no-modify-path
+    print_cmd sh "${TMPDIR:-/tmp}/ivy-rustup-init.sh" -y --no-modify-path
     return 0
   fi
   if rust_version_ok; then
@@ -178,15 +184,18 @@ ensure_rust() {
     return 0
   fi
   if [ "$SKIP_RUSTUP" -eq 1 ]; then
-    warn "rustc missing or older than 1.80.1 and --skip-rustup given; the cargo build will likely fail"
+    warn "rustc missing or older than 1.86.0 and --skip-rustup given; the cargo build will likely fail"
     return 0
   fi
   command -v curl >/dev/null 2>&1 || die "curl not found (needed to install Rust via rustup); install curl or a newer rustc/cargo and re-run"
-  warn "distro rustc is missing or older than 1.80.1; installing Rust per-user via rustup into ~/.cargo (add ~/.cargo/bin to PATH or source ~/.cargo/env afterwards)"
+  warn "distro rustc is missing or older than 1.86.0; installing Rust per-user via rustup into ~/.cargo (add ~/.cargo/bin to PATH or source ~/.cargo/env afterwards)"
   local tmpdir
   tmpdir=$(mktemp -d)
   run curl -fsSL https://sh.rustup.rs -o "$tmpdir/rustup-init.sh"
-  run sh "$tmpdir/rustup-init.sh" -- -y --no-modify-path
+  # NOTE: no "--" before -y here: rustup-init would treat everything
+  # after -- as positional EXE arguments and reject -y. Passing the
+  # file to sh directly means $@ already starts at -y.
+  run sh "$tmpdir/rustup-init.sh" -y --no-modify-path
   rm -rf -- "$tmpdir"
   export PATH="$HOME/.cargo/bin:$PATH"
   hash -r 2>/dev/null || true
@@ -320,7 +329,23 @@ if [ "$SKIP_APT" -eq 1 ]; then
 else
   log "Installing packages with apt (this may take a while)..."
   run_tty sudo apt-get update
-  run_tty sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"
+  if ! run_tty sudo apt-get install -y --no-install-recommends "${PACKAGES[@]}"; then
+    # One unavailable package makes the bulk transaction fail with
+    # "Unable to locate package X" and installs nothing. Retry package
+    # by package so the rest still installs, and report what was skipped.
+    warn "bulk apt install failed; retrying package by package..."
+    FAILED_PACKAGES=()
+    for pkg in "${PACKAGES[@]}"; do
+      if ! run_tty sudo apt-get install -y --no-install-recommends "$pkg"; then
+        FAILED_PACKAGES+=("$pkg")
+        warn "could not install package: $pkg (continuing without it)"
+      fi
+    done
+    if [ "${#FAILED_PACKAGES[@]}" -gt 0 ]; then
+      warn "packages NOT installed (unavailable in your apt sources?): ${FAILED_PACKAGES[*]}"
+      warn "if any of those are build dependencies the cargo/gcc build will fail; check your apt sources and re-run this installer afterwards"
+    fi
+  fi
 fi
 
 
@@ -372,8 +397,8 @@ fi
 if [ "$SKIP_BUILD" -eq 1 ]; then
   warn "skipping build step (--skip-build)"
 else
-  # Rust toolchain: Smithay 0.7.1 needs rustc >= 1.80.1 (Debian 13 ships
-  # 1.85; Debian 12 / Ubuntu 24.04 ship older rustc -> rustup fallback).
+  # Rust toolchain: locked deps need rustc >= 1.86.0, but Debian 13 ships
+  # 1.85 and Debian 12 / Ubuntu 24.04 ship even older rustc -> rustup.
   # A previously rustup-installed toolchain takes precedence over apt's.
   if [ -x "$HOME/.cargo/bin/rustc" ]; then
     export PATH="$HOME/.cargo/bin:$PATH"
@@ -392,6 +417,8 @@ copy_config "$INSTALL_DIR/config.example.toml" "$HOME/.config/ivy/config.toml" 6
 copy_config "$INSTALL_DIR/waybar/config.jsonc" "$HOME/.config/ivy/waybar/config.jsonc" 644
 copy_config "$INSTALL_DIR/waybar/style.css"    "$HOME/.config/ivy/waybar/style.css" 644
 copy_config "$INSTALL_DIR/waybar/menu.sh"      "$HOME/.config/ivy/waybar/menu.sh" 755
+copy_config "$INSTALL_DIR/waybar/menu.xml"     "$HOME/.config/ivy/waybar/menu.xml" 644
+copy_config "$INSTALL_DIR/fuzzel/fuzzel.ini"   "$HOME/.config/fuzzel/fuzzel.ini" 644
 
 # ------------------------------------------------------------------- done
 if [ "$DRY_RUN" -eq 1 ]; then

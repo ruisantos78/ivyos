@@ -121,7 +121,12 @@ static void write_pidfile(const char *pid_path) {
 }
 
 static char *run_cmd_capture(const char *cmd) {
-    gchar *argv[] = {"sh", "-c", (gchar *)cmd, NULL};
+    /* Bound synchronous helpers (nmcli/bluetoothctl/wpctl/playerctl):
+     * they can block on D-Bus activation when their services are
+     * unavailable, which used to stall startup before the window was
+     * ever shown. `timeout` is coreutils on every supported distro;
+     * status 124 (timeout) is treated like any other failure below. */
+    gchar *argv[] = {"timeout", "5", "sh", "-c", (gchar *)cmd, NULL};
     gchar *out = NULL;
     gint status = 0;
     if (!g_spawn_sync(NULL, argv, NULL,
@@ -487,6 +492,29 @@ static gboolean delayed_refresh_media(gpointer user_data) {
 
 static gboolean delayed_refresh_volume(gpointer user_data) {
     refresh_volume(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+/* Initial refreshes run via idle callbacks after the window is shown,
+ * so a slow helper (see run_cmd_capture) can never keep the panel from
+ * appearing at all. */
+static gboolean idle_refresh_wifi(gpointer user_data) {
+    refresh_wifi(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean idle_refresh_bluetooth(gpointer user_data) {
+    refresh_bluetooth(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean idle_refresh_brightness(gpointer user_data) {
+    refresh_brightness(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean idle_refresh_battery(gpointer user_data) {
+    refresh_battery(user_data);
     return G_SOURCE_REMOVE;
 }
 
@@ -909,12 +937,9 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(med_card), med_btns, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(cc.panel), med_card, FALSE, FALSE, 0);
 
-    refresh_wifi(&cc);
-    refresh_bluetooth(&cc);
-    refresh_volume(&cc);
-    refresh_brightness(&cc);
-    refresh_battery(&cc);
-    refresh_media(&cc);
+    /* Status refreshes are deferred to idle callbacks below, after
+     * the window is shown, so slow system helpers cannot delay or
+     * prevent the panel from appearing. */
 
     g_signal_connect(cc.window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     g_signal_connect(cc.window, "key-press-event", G_CALLBACK(on_key_press), &cc);
@@ -929,6 +954,14 @@ int main(int argc, char **argv) {
     g_signal_connect(next_btn, "clicked", G_CALLBACK(on_media_next), &cc);
 
     gtk_widget_show_all(cc.window);
+
+    g_idle_add(idle_refresh_wifi, &cc);
+    g_idle_add(idle_refresh_bluetooth, &cc);
+    g_idle_add(delayed_refresh_volume, &cc);
+    g_idle_add(idle_refresh_brightness, &cc);
+    g_idle_add(idle_refresh_battery, &cc);
+    g_idle_add(delayed_refresh_media, &cc);
+
     gtk_main();
 
     unlink(pid_path);

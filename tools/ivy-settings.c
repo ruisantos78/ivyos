@@ -350,8 +350,35 @@ static char *run_cmd_sync(const char *const *argv, gboolean *ok_out) {
     char *err_s = NULL;
     int status = 0;
     GError *err = NULL;
-    gboolean ok = g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH,
+    /* Bound every synchronous helper call: nmcli/bluetoothctl/wpctl can
+     * block for a very long time on D-Bus service activation when their
+     * services are unavailable (e.g. VMs without Wi-Fi/Bluetooth
+     * hardware), which used to freeze the UI on the splash screen
+     * forever. `timeout` is part of coreutils on every supported
+     * distro; if it is somehow missing, fall back to a direct spawn. */
+    gint count = 0;
+    while (argv[count] != NULL) {
+        count++;
+    }
+    gchar **wrapped = g_new0(gchar *, count + 3);
+    wrapped[0] = (gchar *)"timeout";
+    wrapped[1] = (gchar *)"5";
+    for (gint i = 0; i < count; i++) {
+        wrapped[i + 2] = (gchar *)argv[i];
+    }
+    gboolean ok = g_spawn_sync(NULL, wrapped, NULL, G_SPAWN_SEARCH_PATH,
                                NULL, NULL, &out, &err_s, &status, &err);
+    g_free(wrapped);
+    if (!ok) {
+        g_clear_error(&err);
+        g_free(out);
+        out = NULL;
+        g_free(err_s);
+        err_s = NULL;
+        status = 0;
+        ok = g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH,
+                          NULL, NULL, &out, &err_s, &status, &err);
+    }
     gboolean success = ok && err == NULL && g_spawn_check_wait_status(status, NULL);
     if (ok_out) {
         *ok_out = success;
