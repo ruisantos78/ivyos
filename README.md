@@ -24,7 +24,7 @@ On a fresh Arch install, run (as your normal user — the script uses `sudo`
 itself, do not run it as root):
 
 ```sh
-curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash
+curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash
 ```
 
 This automates every step below: `pacman -Syu --needed` for all packages,
@@ -38,15 +38,16 @@ Log out and back in afterwards so the new group memberships take effect.
 Preview the commands first, or adjust the checkout:
 
 ```sh
-curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --dry-run
-curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --install-dir ~/ivyos --branch master
+curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --dry-run
+curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --install-dir ~/ivyos --branch master
 ```
 
-> The `github.io` URL requires this repo to be mirrored to GitHub as
-> `ruisantos78/ivy-os` with Pages enabled (source: GitHub Actions — see
-> `.github/workflows/pages.yml`, which publishes only `install/arch`).
-> Until then, the same script is served from the canonical Gitea remote:
-> `curl -fsSL https://git.rscs.pt/ruisantos/ivyos/raw/branch/master/install/arch | bash`
+> The installer clones `https://github.com/ruisantos78/ivyos.git`, and the
+> `github.io` URL is published by `.github/workflows/pages.yml` (GitHub
+> Pages, source: GitHub Actions), which deploys only `install/arch` to
+> `/install/arch` on every push to `master`. Until the first deployment,
+> the same script is available raw from GitHub:
+> `curl -fsSL https://raw.githubusercontent.com/ruisantos78/ivyos/master/install/arch | bash`
 
 The manual steps below do exactly the same thing, step by step.
 
@@ -99,7 +100,7 @@ systemctl --user enable --now pipewire pipewire-pulse wireplumber
 
 ```sh
 # 1. Clone the repository
-git clone https://git.rscs.pt/ruisantos/ivyos.git
+git clone https://github.com/ruisantos78/ivyos.git
 cd ivyos
 
 # 2. Build compositor + all companion apps, install for user, and sync /opt/ivy/

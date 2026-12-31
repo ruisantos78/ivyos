@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Ivy OS installer for Arch Linux.
 #
-#   curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash
-#   curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- --dry-run
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash
+#   curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- --dry-run
 #
 # Automates the "Prerequisites" + "Quick Start" sections of README.md:
 #   1. pacman -Syu --needed <build, compositor, shell, audio, network packages>
@@ -22,7 +22,7 @@
 
 set -euo pipefail
 
-REPO_URL="${IVY_REPO_URL:-https://git.rscs.pt/ruisantos/ivyos.git}"
+REPO_URL="${IVY_REPO_URL:-https://github.com/ruisantos78/ivyos.git}"
 BRANCH="${IVY_BRANCH:-master}"
 BRANCH_SET=0
 [ -n "${IVY_BRANCH:-}" ] && BRANCH_SET=1
@@ -60,14 +60,14 @@ usage() {
 Ivy OS installer for Arch Linux
 
 Usage:
-  curl -fsSL https://ruisantos78.github.io/ivy-os/install/arch | bash -s -- [options]
+  curl -fsSL https://ruisantos78.github.io/ivyos/install/arch | bash -s -- [options]
   ./install/arch [options]
 
 Options:
   --dry-run            Print every command without executing anything
   --yes, -y            Do not ask for confirmation; pacman gets --noconfirm
   --branch NAME        Branch to clone/check out (default: master)
-  --repo-url URL       Repository URL (default: https://git.rscs.pt/ruisantos/ivyos.git)
+  --repo-url URL       Repository URL (default: https://github.com/ruisantos78/ivyos.git)
   --install-dir PATH   Checkout directory (default: ~/projects/ivyos)
   --overwrite-config   Overwrite existing ~/.config/ivy files (backs them up to *.bak.<timestamp>)
   --skip-pacman        Skip the pacman install/upgrade step

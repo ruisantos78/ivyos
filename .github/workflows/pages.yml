@@ -1,8 +1,10 @@
-# Publishes install/arch at https://ruisantos78.github.io/ivy-os/install/arch
+# Publishes install/arch at https://ruisantos78.github.io/ivyos/install/arch
 #
-# Prerequisites (one time, on the GitHub mirror "ruisantos78/ivy-os"):
-#   Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
+# One-time prerequisite on GitHub (ruisantos78/ivyos):
+#   Settings -> Pages -> Build and deployment -> Source: GitHub Actions
+# (or: gh api -X POST repos/ruisantos78/ivyos/pages -f build_type=workflow)
 # The published site contains only install/arch, nothing else from the repo.
+# Runs on push to master (and manually via workflow_dispatch).
 name: Deploy install script (GitHub Pages)
 
 on:
