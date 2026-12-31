@@ -322,7 +322,7 @@ impl<BackendData: Backend> CompositorHandler for IvyState<BackendData> {
                 }
             }
         }
-        // Auto-focus exclusive Top/Overlay layer surfaces (e.g. Vicinae, fuzzel)
+        // Auto-focus exclusive Top/Overlay layer surfaces (e.g. Walker, fuzzel)
         // as soon as they commit a buffer, and restore app focus when hidden.
         let layer_info = self.space.outputs().find_map(|o| {
             let map = layer_map_for_output(o);
@@ -1324,11 +1324,10 @@ impl<BackendData: Backend> IvyState<BackendData> {
                     });
                     let ns = layer.namespace();
                     if interactivity != KeyboardInteractivity::None
-                        || ns == "vicinae"
                         || ns == "walker"
                         || ns == "launcher"
                     {
-                        // Never auto-hide or measure interactive overlays (e.g. Walker/Vicinae/fuzzel) as the menu bar.
+                        // Never auto-hide or measure interactive overlays (e.g. Walker/fuzzel) as the menu bar.
                         continue;
                     }
                     layers.push(layer.clone());

@@ -56,7 +56,7 @@ Check which copies exist (`ls -la ~/.local/bin/ivy-* /opt/ivy/ivy-*`) and keep t
 ## Helper Scripts (`scripts/`)
 
 - `scripts/ivy-launch.sh`: Session launch wrapper. Forwards `ctl` and `--help` directly to `ivy`; otherwise starts PipeWire audio, exports `IVY_WALLPAPER`, and launches `ivy`.
-- `scripts/ivy-spotlight.sh` (installed as `~/.local/bin/ivy-spotlight`): Spotlight launcher supporting `IVY_SPOTLIGHT=walker|vicinae|fuzzel` (auto order: **Walker + Elephant** → **Vicinae** → **fuzzel**). Supports `--daemon` to warm up Walker/Elephant services.
+- `scripts/ivy-spotlight.sh` (installed as `~/.local/bin/ivy-spotlight`): Spotlight launcher supporting `IVY_SPOTLIGHT=walker|fuzzel` (auto order: **Walker + Elephant** → **fuzzel**). Supports `--daemon` to warm up Walker/Elephant services.
 - `scripts/ivy-ai.py` (installed as `~/.local/bin/ivy-ai`): **Pamela**, Ivy's AI command assistant. See the `pamela` skill for details.
 
 ## Compositor IPC (`ivy ctl`)
