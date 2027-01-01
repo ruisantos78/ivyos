@@ -209,7 +209,7 @@ Settings panes (9 sections):
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
 | `scripts/ivy-setup-boot.sh` | `make install-boot` | Optional installer/uninstaller for silent boot, Plymouth `ivy` splash, and `greetd` on TTY1 |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
-| `scripts/ivy-ai.py` | `ivy-ai` (alias `pamela`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
+| `scripts/ivy-ai.py` | `ivy-ai` (aliases `pamela`, `pam`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
 
 Reference configs for **Walker + Elephant + Pamela** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:

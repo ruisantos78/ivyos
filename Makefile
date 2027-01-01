@@ -76,6 +76,8 @@ install-user: apps
 		install -m755 scripts/ivy-ai.py $(LOCAL_BIN)/ivy-ai; \
 		echo "ln -sf ivy-ai $(LOCAL_BIN)/pamela"; \
 		ln -sf ivy-ai "$(LOCAL_BIN)/pamela"; \
+		echo "ln -sf ivy-ai $(LOCAL_BIN)/pam"; \
+		ln -sf ivy-ai "$(LOCAL_BIN)/pam"; \
 	fi
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "install -Dm644 resources/ivy-settings.svg $(LOCAL_ICONS)/ivy-settings.svg"; \
@@ -112,6 +114,8 @@ update: install-user
 		$(SUDO) install -m755 scripts/ivy-ai.py "$(OPT_DIR)/ivy-ai"; \
 		echo "$(SUDO) ln -sf ivy-ai $(OPT_DIR)/pamela"; \
 		$(SUDO) ln -sf ivy-ai "$(OPT_DIR)/pamela"; \
+		echo "$(SUDO) ln -sf ivy-ai $(OPT_DIR)/pam"; \
+		$(SUDO) ln -sf ivy-ai "$(OPT_DIR)/pam"; \
 	fi
 	@if [ -f scripts/ivy-greeter-session.sh ]; then \
 		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \
