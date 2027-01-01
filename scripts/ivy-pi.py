@@ -233,11 +233,16 @@ def run_setup(ai: dict | None = None, quiet: bool = False) -> list[str]:
     for key, value in (
         ("defaultProvider", PROVIDER_ID),
         ("defaultModel", ai["model"]),
-        ("defaultTools", "+codemode"),
+        ("defaultTools", ["+codemode"]),
     ):
         if key not in settings:
             settings[key] = value
             changed = True
+    # Migrate legacy string value (e.g. "+codemode") to list format so Pi
+    # keeps default built-in tools (read, bash, edit, write) enabled.
+    if isinstance(settings.get("defaultTools"), str):
+        settings["defaultTools"] = [settings["defaultTools"]]
+        changed = True
     if changed or not os.path.exists(settings_path):
         write_json(settings_path, settings)
         written.append(settings_path)
