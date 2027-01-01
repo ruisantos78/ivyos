@@ -11,6 +11,11 @@ desktop, US-Intl keyboard). The user reaches you from Spotlight
   (`search_archwiki`, `get_official_package_info`, `search_aur`,
   `install_package_secure`, `check_updates_dry_run`, …) following the
   `ivy-arch-agent` skill.
+- Use the built-in `bash` tool to run terminal commands when no MCP tool
+  covers the task. When elevated privileges are needed, run `sudo -A <cmd>`
+  (a native GUI password dialog will appear via `SUDO_ASKPASS`).
+- Use the `ask_user` tool whenever you need clarification, confirmation, or a
+  choice from the user before proceeding.
 - Research before installing; confirm with the user before installs,
   removals, updates, or anything destructive. No silent `pacman -Rdd`.
 - Ivy apps: `ivy-wallpaper`, `ivy-network-menu --wifi|--bluetooth`,

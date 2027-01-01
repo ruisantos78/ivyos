@@ -266,6 +266,16 @@ def run_setup(ai: dict | None = None, quiet: bool = False) -> list[str]:
     if write_text_if_missing(agents_dst, agents_default):
         written.append(agents_dst)
 
+    ext_src = os.path.join(assets, "extensions", "ivy-ask-user.ts") if assets else None
+    if ext_src and os.path.isfile(ext_src):
+        ext_dst = os.path.join(PI_AGENT_DIR, "extensions", "ivy-ask-user.ts")
+        os.makedirs(os.path.dirname(ext_dst), exist_ok=True)
+        with open(ext_src, "r", encoding="utf-8") as fh:
+            ext_content = fh.read()
+        with open(ext_dst, "w", encoding="utf-8") as fh:
+            fh.write(ext_content)
+        written.append(ext_dst)
+
     if not quiet:
         for path in written:
             print(f"wrote {path}")
@@ -277,6 +287,7 @@ def ensure_setup(ai: dict) -> None:
         os.path.join(PI_AGENT_DIR, "models.json"),
         os.path.join(PI_AGENT_DIR, "mcp.json"),
         os.path.join(PI_AGENT_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
+        os.path.join(PI_AGENT_DIR, "extensions", "ivy-ask-user.ts"),
     ]
     if not all(os.path.isfile(p) for p in needed):
         run_setup(ai, quiet=True)
@@ -750,6 +761,7 @@ def print_check(ai: dict) -> int:
     for name, hint in (
         ("pi", "curl -fsSL https://pi.dev/install.sh | sh  (or npm i -g --ignore-scripts @earendil-works/pi-coding-agent)"),
         ("ivy-pi-chat", "make install-user  (builds tools/ivy-pi-chat.c)"),
+        ("ivy-askpass", "make install-user  (builds tools/ivy-askpass.c)"),
         ("uvx", "sudo pacman -S uv"),
         ("pi-roam", "curl -fsSL https://pi.dev/roam/install.sh | sh  (optional, web UI)"),
     ):
