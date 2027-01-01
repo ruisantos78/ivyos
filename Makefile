@@ -9,7 +9,7 @@ LOCAL_ICONS ?= $(HOME)/.local/share/icons/hicolor/scalable/apps
 SYS_ICONS   ?= /usr/share/icons/hicolor/scalable/apps
 OUT_DIR     := target/release
 
-COMPANION_BINS := ivy-app-menu ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-pi-chat ivy-screenshot ivy-settings ivy-wallpaper
+COMPANION_BINS := ivy-app-menu ivy-askpass ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-pi-chat ivy-screenshot ivy-settings ivy-wallpaper
 
 .DEFAULT_GOAL := help
 .PHONY: all build build-ivy apps install-user install-boot update update-all upgrade clean help
@@ -39,6 +39,8 @@ build-ivy:
 apps:
 	mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) tools/ivy-app-menu.c -o $(OUT_DIR)/ivy-app-menu \
+		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
+	$(CC) $(CFLAGS) tools/ivy-askpass.c -o $(OUT_DIR)/ivy-askpass \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
 	$(CC) $(CFLAGS) tools/ivy-control-center.c -o $(OUT_DIR)/ivy-control-center \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
@@ -82,9 +84,12 @@ install-user: apps
 		ln -sf ivy-pi "$(LOCAL_BIN)/pamela"; \
 		echo "ln -sf ivy-pi $(LOCAL_BIN)/pam"; \
 		ln -sf ivy-pi "$(LOCAL_BIN)/pam"; \
-		echo "install -Dm644 pi/AGENTS.md pi/skills/ivy-arch-agent/SKILL.md $(HOME)/.local/share/ivy/pi/..."; \
+		echo "install -Dm644 pi/AGENTS.md pi/APPEND_SYSTEM.md pi/skills/ivy-arch-agent/SKILL.md pi/extensions/ivy-ask-user.ts $(HOME)/.local/share/ivy/pi/..."; \
 		install -Dm644 pi/AGENTS.md "$(HOME)/.local/share/ivy/pi/AGENTS.md"; \
+		install -Dm644 pi/APPEND_SYSTEM.md "$(HOME)/.local/share/ivy/pi/APPEND_SYSTEM.md"; \
 		install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(HOME)/.local/share/ivy/pi/skills/ivy-arch-agent/SKILL.md"; \
+		install -Dm644 pi/extensions/ivy-ask-user.ts "$(HOME)/.local/share/ivy/pi/extensions/ivy-ask-user.ts"; \
+		install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(HOME)/.local/share/ivy/pi/bin/sudo"; \
 	fi
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "install -Dm644 resources/ivy-settings.svg $(LOCAL_ICONS)/ivy-settings.svg"; \
@@ -130,9 +135,12 @@ update: install-user
 		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pamela"; \
 		echo "$(SUDO) ln -sf ivy-pi $(OPT_DIR)/pam"; \
 		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pam"; \
-		echo "$(SUDO) install -Dm644 pi/AGENTS.md pi/skills/ivy-arch-agent/SKILL.md $(OPT_DIR)/pi/..."; \
+		echo "$(SUDO) install -Dm644 pi/AGENTS.md pi/APPEND_SYSTEM.md pi/skills/ivy-arch-agent/SKILL.md pi/extensions/ivy-ask-user.ts $(OPT_DIR)/pi/..."; \
 		$(SUDO) install -Dm644 pi/AGENTS.md "$(OPT_DIR)/pi/AGENTS.md"; \
+		$(SUDO) install -Dm644 pi/APPEND_SYSTEM.md "$(OPT_DIR)/pi/APPEND_SYSTEM.md"; \
 		$(SUDO) install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(OPT_DIR)/pi/skills/ivy-arch-agent/SKILL.md"; \
+		$(SUDO) install -Dm644 pi/extensions/ivy-ask-user.ts "$(OPT_DIR)/pi/extensions/ivy-ask-user.ts"; \
+		$(SUDO) install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(OPT_DIR)/pi/bin/sudo"; \
 	fi
 	@if [ -f scripts/ivy-greeter-session.sh ]; then \
 		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \
