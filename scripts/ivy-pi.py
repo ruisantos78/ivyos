@@ -664,12 +664,16 @@ def find_chat_binary() -> str | None:
     return repo_build if os.path.isfile(repo_build) and os.access(repo_build, os.X_OK) else None
 
 
-def spawn_chat(prompt: str) -> bool:
-    """Launch the native graphical messenger (ivy-pi-chat.c) detached, Pi via RPC inside it."""
+def spawn_chat(prompt: str, window: bool = False) -> bool:
+    """Launch the native graphical messenger (ivy-pi-chat.c) detached, Pi via RPC inside it.
+
+    Default is the dark layer-shell popup (like Spotlight); window=True
+    opens it as a normal app window for a longer chat session.
+    """
     chat = find_chat_binary()
     if not chat:
         return False
-    argv = [chat] + ([prompt] if prompt else [])
+    argv = [chat] + (["--window"] if window else []) + ([prompt] if prompt else [])
     try:
         subprocess.Popen(
             argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -772,7 +776,7 @@ def parse_args(argv: list[str]) -> dict:
     opts = {
         "dry_run": False, "in_terminal": False, "prompt_dmenu": False,
         "hex_mode": False, "setup": False, "roam": False, "print": False,
-        "check": False, "terminal": False, "chat": False, "parts": [],
+        "check": False, "terminal": False, "chat": False, "chat_window": False, "parts": [],
     }
     i = 0
     while i < len(argv):
@@ -795,6 +799,9 @@ def parse_args(argv: list[str]) -> dict:
             opts["terminal"] = True
         elif arg == "--chat":
             opts["chat"] = True
+        elif arg == "--chat-window":
+            opts["chat"] = True
+            opts["chat_window"] = True
         elif arg == "--hex":
             opts["hex_mode"] = True
             if i + 1 >= len(argv):
@@ -803,7 +810,7 @@ def parse_args(argv: list[str]) -> dict:
             opts["parts"].append(argv[i])
         elif arg in ("-h", "--help"):
             print(__doc__)
-            print("usage: ivy-pi [--setup|--check|--chat|--roam|--terminal|--print|-p] [--dry-run] [prompt...]")
+            print("usage: ivy-pi [--setup|--check|--chat|--chat-window|--roam|--terminal|--print|-p] [--dry-run] [prompt...]")
             raise SystemExit(0)
         else:
             opts["parts"].append(arg)
@@ -852,7 +859,7 @@ def main() -> int:
     detached = not interactive_tty and not opts["in_terminal"] and not opts["print"]
     if opts["chat"] or (detached and not opts["terminal"]):
         ensure_setup(ai)
-        if spawn_chat(prompt):
+        if spawn_chat(prompt, window=opts["chat_window"]):
             return 0
         return open_roam(prompt)
 

@@ -28,6 +28,7 @@ typedef struct {
     GtkWidget *send_btn;
     GtkWidget *stop_btn;
     GtkWidget *status;
+    gboolean popup_mode;
     GPid pid;
     FILE *to_pi;
     FILE *from_pi;
@@ -49,10 +50,6 @@ static const char *APP_CSS =
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }"
     ".header label { color: #ececf1; }"
     ".dim-label { color: #9a9aa5; }"
-    ".dot { min-width: 12px; min-height: 12px; border-radius: 999px; border: none; padding: 0; }"
-    ".dot-red { background: #FF5F57; }"
-    ".dot-yellow { background: #FEBC2E; }"
-    ".dot-green { background: #28C840; }"
     ".bubble-user { background: #1B5E34; border-radius: 16px; }"
     ".bubble-user label { color: #ffffff; }"
     ".bubble-assistant { background: rgba(255, 255, 255, 0.08);"
@@ -63,8 +60,10 @@ static const char *APP_CSS =
     ".tool-card label { color: #7ee2a0; font-family: monospace; font-size: 11px; }"
     ".composer-box { background: rgba(255, 255, 255, 0.07);"
     "  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 18px; }"
-    ".composer-box textview { background-color: transparent; color: #ececf1; }"
-    "textview { background-color: transparent; color: #ececf1; }"
+    ".composer-box textview { background: transparent; border: none; color: #ececf1; }"
+    ".composer-box textview text { background: transparent; }"
+    "textview { background: transparent; color: #ececf1; }"
+    "textview text { background: transparent; }"
     ".send-btn { background: #1B5E34; color: #ffffff; border-radius: 999px; border: none; }"
     ".stop-btn { background: #D35400; color: #ffffff; border-radius: 999px; border: none; }"
     "scrollbar slider { background: rgba(255, 255, 255, 0.25); border-radius: 6px; }";
@@ -177,7 +176,7 @@ static char *build_command(ChatApp *app, const char *type, const char *message) 
 
 static void send_prompt(ChatApp *app, const char *text) {
     if (!app->to_pi) {
-        add_system_message(app, "Pi não está rodando (binário ausente?). "
+        add_system_message(app, "Pamela não está rodando (binário ausente?). "
                                  "Instale com: curl -fsSL https://pi.dev/install.sh | sh");
         return;
     }
@@ -186,7 +185,7 @@ static void send_prompt(ChatApp *app, const char *text) {
     send_line(app, line);
     g_free(line);
     app->busy = TRUE;
-    set_status(app, "Pi trabalhando…");
+    set_status(app, "Pamela trabalhando…");
 }
 
 static char *node_to_string(JsonNode *node) {
@@ -325,7 +324,7 @@ static gboolean handle_eof_idle(gpointer data) {
     app->assistant_label = NULL;
     set_status(app, NULL);
     if (app->to_pi) {
-        add_system_message(app, "Pi encerrou. Feche a janela e abra o Ask Pi de novo.");
+        add_system_message(app, "Pamela encerrou. Feche a janela e abra o Ask Pamela de novo.");
     }
     return G_SOURCE_REMOVE;
 }
@@ -357,7 +356,7 @@ static gboolean handle_event_idle(gpointer data) {
                 gboolean success = json_object_get_boolean_member(root, "success");
                 if (g_strcmp0(command, "prompt") == 0 && !success) {
                     const char *err = json_object_get_string_member(root, "error");
-                    char *text = g_strdup_printf("Erro do Pi: %s", err ? err : "falha ao enviar");
+                    char *text = g_strdup_printf("Erro da Pamela: %s", err ? err : "falha ao enviar");
                     add_system_message(app, text);
                     g_free(text);
                     app->busy = FALSE;
@@ -365,7 +364,7 @@ static gboolean handle_event_idle(gpointer data) {
                 }
             } else if (g_strcmp0(type, "agent_start") == 0) {
                 app->busy = TRUE;
-                set_status(app, "Pi trabalhando…");
+                set_status(app, "Pamela trabalhando…");
             } else if (g_strcmp0(type, "message_update") == 0) {
                 JsonObject *ame = json_object_get_object_member(root, "assistantMessageEvent");
                 const char *ame_type = ame ? json_object_get_string_member(ame, "type") : NULL;
@@ -376,16 +375,16 @@ static gboolean handle_event_idle(gpointer data) {
                     gtk_label_set_text(app->assistant_label, app->assistant_text->str);
                     scroll_bottom(app);
                 } else if (g_strcmp0(ame_type, "thinking_delta") == 0) {
-                    set_status(app, "Pi pensando…");
+                    set_status(app, "Pamela pensando…");
                 }
             } else if (g_strcmp0(type, "tool_execution_start") == 0) {
                 on_tool_start(app, root);
-                set_status(app, "Pi executando ferramenta…");
+                set_status(app, "Pamela executando ferramenta…");
             } else if (g_strcmp0(type, "tool_execution_update") == 0) {
                 on_tool_update(app, root);
             } else if (g_strcmp0(type, "tool_execution_end") == 0) {
                 on_tool_end(app, root);
-                set_status(app, app->busy ? "Pi trabalhando…" : NULL);
+                set_status(app, app->busy ? "Pamela trabalhando…" : NULL);
             } else if (g_strcmp0(type, "agent_settled") == 0) {
                 app->busy = FALSE;
                 app->assistant_label = NULL;
@@ -470,7 +469,7 @@ static gboolean spawn_pi(ChatApp *app) {
                                   G_SPAWN_DO_NOT_REAP_CHILD,
                                   NULL, NULL, &app->pid,
                                   &stdin_fd, &stdout_fd, &stderr_fd, &err)) {
-        char *text = g_strdup_printf("Falha ao iniciar o Pi: %s", err ? err->message : "erro");
+        char *text = g_strdup_printf("Falha ao iniciar a Pamela: %s", err ? err->message : "erro");
         add_system_message(app, text);
         g_free(text);
         if (err) g_error_free(err);
@@ -553,6 +552,7 @@ static void on_destroy(GtkWidget *widget, gpointer data) {
     if (app->from_pi) fclose(app->from_pi);
     /* ChatApp and its widgets are intentionally leaked: reader/idle
        callbacks may still be queued and check app->dead first. */
+    gtk_main_quit();
 }
 
 typedef struct {
@@ -587,19 +587,6 @@ static char *read_model_label(void) {
     return label;
 }
 
-static GtkWidget *make_dot(const char *style_class, ChatApp *app, gboolean is_close) {
-    GtkWidget *btn = gtk_button_new();
-    gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
-    gtk_widget_set_size_request(btn, 12, 12);
-    gtk_widget_set_valign(btn, GTK_ALIGN_CENTER);
-    gtk_style_context_add_class(gtk_widget_get_style_context(btn), "dot");
-    gtk_style_context_add_class(gtk_widget_get_style_context(btn), style_class);
-    if (is_close) {
-        g_signal_connect_swapped(btn, "clicked", G_CALLBACK(gtk_widget_destroy), app->window);
-    }
-    return btn;
-}
-
 static void on_composer_changed(GtkTextBuffer *buf, gpointer data) {
     ChatApp *app = data;
     if (g_atomic_int_get(&app->dead) || !app->placeholder) return;
@@ -613,23 +600,26 @@ static void on_composer_changed(GtkTextBuffer *buf, gpointer data) {
 static void build_ui(ChatApp *app) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     app->window = window;
-    gtk_window_set_title(GTK_WINDOW(window), "Pi");
+    gtk_window_set_title(GTK_WINDOW(window), "Pamela");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 880);
 
-    /* Popup over the current screen (like Spotlight), not a Space window:
-       layer-shell Overlay surface with an RGBA visual for translucency. */
-    GdkScreen *screen = gdk_screen_get_default();
-    GdkVisual *visual = gdk_screen_get_rgba_visual(screen);
-    if (visual) gtk_widget_set_visual(window, visual);
-    gtk_layer_init_for_window(GTK_WINDOW(window));
-    gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_OVERLAY);
-    gtk_layer_set_namespace(GTK_WINDOW(window), "ivy-pi-chat");
-    gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
-    gtk_layer_set_exclusive_zone(GTK_WINDOW(window), -1);
-    gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
-    gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
-    gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
-    gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+    if (app->popup_mode) {
+        /* Popup over the current screen (like Spotlight), not a Space window:
+           layer-shell Overlay surface with an RGBA visual for translucency.
+           --window mode skips this and opens as a normal app window. */
+        GdkScreen *screen = gdk_screen_get_default();
+        GdkVisual *visual = gdk_screen_get_rgba_visual(screen);
+        if (visual) gtk_widget_set_visual(window, visual);
+        gtk_layer_init_for_window(GTK_WINDOW(window));
+        gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_OVERLAY);
+        gtk_layer_set_namespace(GTK_WINDOW(window), "ivy-pi-chat");
+        gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
+        gtk_layer_set_exclusive_zone(GTK_WINDOW(window), -1);
+        gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+        gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+        gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+        gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+    }
 
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, APP_CSS, -1, NULL);
@@ -640,39 +630,37 @@ static void build_ui(ChatApp *app) {
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "popup-panel");
-    /* Centered narrow panel: inset by margins (launchpad pattern). */
-    int margin_lr = 320;
-    GdkMonitor *monitor = gdk_display_get_primary_monitor(gdk_display_get_default());
-    if (monitor) {
-        GdkRectangle geo;
-        gdk_monitor_get_geometry(monitor, &geo);
-        margin_lr = (geo.width - 720) / 2;
-        if (margin_lr < 16) margin_lr = 16;
-        if (margin_lr > 520) margin_lr = 520;
+    if (app->popup_mode) {
+        /* Centered narrow panel: inset by margins (launchpad pattern). */
+        int margin_lr = 320;
+        GdkMonitor *monitor = gdk_display_get_primary_monitor(gdk_display_get_default());
+        if (monitor) {
+            GdkRectangle geo;
+            gdk_monitor_get_geometry(monitor, &geo);
+            margin_lr = (geo.width - 720) / 2;
+            if (margin_lr < 16) margin_lr = 16;
+            if (margin_lr > 520) margin_lr = 520;
+        }
+        gtk_widget_set_margin_top(vbox, 40);
+        gtk_widget_set_margin_bottom(vbox, 40);
+        gtk_widget_set_margin_start(vbox, margin_lr);
+        gtk_widget_set_margin_end(vbox, margin_lr);
     }
-    gtk_widget_set_margin_top(vbox, 40);
-    gtk_widget_set_margin_bottom(vbox, 40);
-    gtk_widget_set_margin_start(vbox, margin_lr);
-    gtk_widget_set_margin_end(vbox, margin_lr);
     gtk_container_add(GTK_CONTAINER(window), vbox);
 
-    /* Header: traffic-light dots + centered title (like pi.dev/roam). */
+    /* Header: centered Pamela title only (no window buttons — Esc closes,
+       like Spotlight; --window mode is a normal app window). */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(header), "header");
     gtk_widget_set_margin_start(header, 12);
     gtk_widget_set_margin_end(header, 12);
     gtk_widget_set_margin_top(header, 10);
     gtk_widget_set_margin_bottom(header, 10);
-    GtkWidget *dots = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(dots), make_dot("dot-red", app, TRUE), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(dots), make_dot("dot-yellow", app, FALSE), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(dots), make_dot("dot-green", app, FALSE), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(header), dots, FALSE, FALSE, 0);
 
     GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_hexpand(titles, TRUE);
     GtkWidget *title = gtk_label_new(NULL);
-    gtk_label_set_markup(GTK_LABEL(title), "<b>Pi</b>");
+    gtk_label_set_markup(GTK_LABEL(title), "<b>Pamela</b>");
     gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
     char *model = read_model_label();
     GtkWidget *subtitle = gtk_label_new(model);
@@ -682,9 +670,6 @@ static void build_ui(ChatApp *app) {
     gtk_box_pack_start(GTK_BOX(titles), subtitle, FALSE, FALSE, 0);
     g_free(model);
     gtk_box_pack_start(GTK_BOX(header), titles, TRUE, TRUE, 0);
-    GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_size_request(spacer, 52, 1);
-    gtk_box_pack_start(GTK_BOX(header), spacer, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), header, FALSE, FALSE, 0);
 
     /* Messages. */
@@ -729,7 +714,7 @@ static void build_ui(ChatApp *app) {
     /* GtkTextView has no placeholder API in GTK3: overlay a dim label. */
     GtkWidget *overlay = gtk_overlay_new();
     gtk_container_add(GTK_CONTAINER(overlay), app->composer);
-    GtkWidget *placeholder = gtk_label_new("Ask Pi… (ex.: Instalar o gimp)");
+    GtkWidget *placeholder = gtk_label_new("Ask Pamela… (ex.: Instalar o gimp)");
     gtk_widget_set_halign(placeholder, GTK_ALIGN_START);
     gtk_widget_set_valign(placeholder, GTK_ALIGN_START);
     gtk_widget_set_margin_start(placeholder, 12);
@@ -794,10 +779,14 @@ static char *clean_prompt(char *prompt) {
     return p;
 }
 
-static char *parse_prompt_argv(int argc, char **argv) {
+static char *parse_prompt_argv(int argc, char **argv, gboolean *popup_mode) {
     GString *out = g_string_new("");
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--hex") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--window") == 0) {
+            *popup_mode = FALSE;
+        } else if (strcmp(argv[i], "--popup") == 0) {
+            *popup_mode = TRUE;
+        } else if (strcmp(argv[i], "--hex") == 0 && i + 1 < argc) {
             char *decoded = hex_decode(argv[++i]);
             if (out->len > 0) g_string_append(out, " ");
             g_string_append(out, decoded);
@@ -818,8 +807,9 @@ int main(int argc, char **argv) {
     app->assistant_text = g_string_new("");
     app->tools = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
     app->pid = 0;
+    app->popup_mode = TRUE;
 
-    char *initial = parse_prompt_argv(argc, argv);
+    char *initial = parse_prompt_argv(argc, argv, &app->popup_mode);
 
     build_ui(app);
     if (!spawn_pi(app)) {

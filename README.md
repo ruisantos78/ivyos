@@ -217,7 +217,7 @@ Settings panes (9 sections):
 Reference configs for **Walker + Elephant + Pi** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
 press `Enter` on **Ask Pi** or type `@pi <request>` / `$ <request>`
-(e.g. `$ Instalar o gimp`) to open the **Pi chat popup** — a native dark
+(e.g. `$ Instalar o gimp`) to open the **Pamela chat popup** — a native dark
 messenger window (`tools/ivy-pi-chat.c`, GTK3 layer-shell Overlay over the
 current screen, like Spotlight; Esc or the red dot closes it) with Pi as
 the engine underneath (`pi --mode rpc`, FreeAI models, `arch-linux` MCP

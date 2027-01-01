@@ -32,9 +32,11 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
 ## Key facts
 
 - **Spotlight flow (graphical popup, no terminal)**: `$ Instalar o gimp` →
-  elephant `Ask` → `ivy-pi --chat --hex …` → `ivy-pi-chat` pops up over the
-  current screen (GTK3 layer-shell Overlay, dark Spotlight theme, Esc/dot
-  closes) with the prompt pre-sent. Inside, Pi (RPC engine) uses the
+  elephant `Ask` → `ivy-pi --chat --hex …` → `ivy-pi-chat` (UI name:
+  **Pamela**, no window buttons) pops up over the current screen (GTK3
+  layer-shell Overlay, dark Spotlight theme, Esc closes) with the prompt
+  pre-sent. `--chat-window` / `ivy-pi-chat --window` opens it as a normal
+  app window for long conversations. Inside, Pi (RPC engine) uses the
   `ivy-arch-agent` skill + arch-linux MCP tools, rendered as tool cards;
   the skill instructs it to confirm before destructive actions.
 - **Pi Roam (secondary)**: `ivy-pi --roam [prompt]` opens the Roam web UI

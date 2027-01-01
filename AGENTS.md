@@ -80,7 +80,8 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   `pi`/`uvx`/arch-mcp (22 tools)/`pi-roam`. **Padrão do Spotlight (sem
   terminal)**: popup nativo **`ivy-pi-chat`** (`tools/ivy-pi-chat.c`, GTK3
   layer-shell Overlay + tema dark do Spotlight — popup sobre a tela atual,
-  não Space; Esc/ponto vermelho fecha), com o Pi só como engine via
+  não Space, sem botões de janela; Esc fecha; `--window` abre como app
+  normal em Space próprio p/ conversas longas), com o Pi só como engine via
   `pi --mode rpc` (bolhas + tool cards). **Ask Pi** / `ivy-pi --chat` abre o
   chat já com o prompt enviado. **Pi Roam** (https://pi.dev/roam, alpha,
   `pi-roam` :8799) virou secundário: **Open Pi Roam** / `ivy-pi --roam` abre

@@ -48,7 +48,7 @@ function GetEntries()
     return {
         {
             Text = "Ask Pi",
-            Subtext = "Opens the Pi chat popup (dark messenger, like Spotlight) — Arch agent with arch-mcp; or type @pi / $ <request>",
+            Subtext = "Opens the Pamela chat popup (dark messenger, like Spotlight) — Arch agent with arch-mcp; or type @pi / $ <request>",
             Value = "ask",
             Icon = "system-search",
             Keywords = { "pi", "@pi", "pamela", "ia", "ai", "llm", "instalar", "install", "arch", "ask", "ajuda" },
