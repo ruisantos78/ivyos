@@ -57,8 +57,10 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
   `auto/coding:free`. `ai.json` keys read: `base_url`/`baseURL`/`url`,
   `api_key`/`apiKey`, `model`. Env overrides: `FREEAI_API_KEY`,
   `IVY_AI_API_KEY`, `IVY_AI_URL`, `IVY_AI_MODEL` (legacy `IVY_LEMONADE_*` too).
-- **Settings UI**: ivy-settings pane "Pi AI" edits `ai.json` (0600) and its
-  test button runs `ivy-pi --dry-run`.
+- **Settings UI**: ivy-settings pane "Pamela AI" edits `ai.json` (0600,
+  preserving unknown keys); **Apply to Pi (--setup)** regenerates the
+  Pi/Roam configs from it and **Test Pamela (--check)** verifies pi,
+  ivy-pi-chat, uvx and arch-mcp (22 tools) — both async with output in-pane.
 
 ## Setup & Verification
 

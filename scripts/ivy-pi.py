@@ -749,14 +749,15 @@ def print_check(ai: dict) -> int:
     failures = 0
     for name, hint in (
         ("pi", "curl -fsSL https://pi.dev/install.sh | sh  (or npm i -g --ignore-scripts @earendil-works/pi-coding-agent)"),
+        ("ivy-pi-chat", "make install-user  (builds tools/ivy-pi-chat.c)"),
         ("uvx", "sudo pacman -S uv"),
         ("pi-roam", "curl -fsSL https://pi.dev/roam/install.sh | sh  (optional, web UI)"),
     ):
-        found = find_binary(name)
+        found = find_chat_binary() if name == "ivy-pi-chat" else find_binary(name)
         print(f"{name}: {found or 'NOT FOUND'}")
         if not found:
             print(f"  install: {hint}")
-            if name != "pi-roam":
+            if name not in ("pi-roam",):
                 failures += 1
     if find_binary("pi"):
         try:

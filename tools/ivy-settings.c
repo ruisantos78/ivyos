@@ -169,6 +169,7 @@ typedef struct {
     GtkWidget *btn_ai_key_eye;
     GtkWidget *entry_ai_model;
     GtkWidget *btn_ai_test;
+    GtkWidget *btn_ai_setup;
     GtkWidget *ai_test_text;
     GtkWidget *skills_box;
 } SettingsApp;
@@ -2626,8 +2627,31 @@ static void on_pamela_save(GtkButton *btn, gpointer user_data) {
     const char *key = gtk_entry_get_text(GTK_ENTRY(app->entry_ai_key));
     const char *model = gtk_entry_get_text(GTK_ENTRY(app->entry_ai_model));
 
+    char *path = ivy_ai_json_path();
+
     JsonBuilder *b = json_builder_new();
     json_builder_begin_object(b);
+    /* Preserve unknown keys already in ai.json; the three known keys (and
+       their legacy aliases) are rewritten below from the entries. */
+    JsonParser *existing = json_parser_new();
+    if (json_parser_load_from_file(existing, path, NULL)) {
+        JsonNode *eroot = json_parser_get_root(existing);
+        if (eroot && JSON_NODE_HOLDS_OBJECT(eroot)) {
+            JsonObject *eobj = json_node_get_object(eroot);
+            GList *members = json_object_get_members(eobj);
+            for (GList *it = members; it; it = it->next) {
+                const char *name = it->data;
+                if (g_strcmp0(name, "base_url") && g_strcmp0(name, "baseURL") &&
+                    g_strcmp0(name, "url") && g_strcmp0(name, "api_key") &&
+                    g_strcmp0(name, "apiKey") && g_strcmp0(name, "model")) {
+                    json_builder_set_member_name(b, name);
+                    json_builder_add_value(b, json_node_copy(json_object_get_member(eobj, name)));
+                }
+            }
+            g_list_free(members);
+        }
+    }
+    g_object_unref(existing);
     json_builder_set_member_name(b, "base_url");
     json_builder_add_string_value(b, url ? url : "");
     json_builder_set_member_name(b, "api_key");
@@ -2642,13 +2666,11 @@ static void on_pamela_save(GtkButton *btn, gpointer user_data) {
     json_generator_set_root(gen, root);
     gsize len = 0;
     char *data = json_generator_to_data(gen, &len);
-
-    char *path = ivy_ai_json_path();
     GError *err = NULL;
     /* Strict 0600 permissions before rename so API keys are never world-readable. */
     gboolean ok = write_file_atomic(path, data, len, 0600, &err);
     if (ok) {
-        show_toast(app, "Pi AI Saved (chmod 600)", "ok");
+        show_toast(app, "Pamela Saved (chmod 600) — click Apply to update Pi", "ok");
     } else {
         show_toast(app, err ? err->message : "Failed to save ai.json", "err");
         if (err) g_error_free(err);
@@ -2694,38 +2716,62 @@ static void on_ai_test_done(GObject *source, GAsyncResult *res, gpointer user_da
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
     gtk_text_buffer_set_text(buf, display->str, -1);
     gtk_widget_set_sensitive(app->btn_ai_test, TRUE);
-    gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pi (--dry-run)");
+    gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pamela (--check)");
+    if (app->btn_ai_setup) {
+        gtk_widget_set_sensitive(app->btn_ai_setup, TRUE);
+        gtk_button_set_label(GTK_BUTTON(app->btn_ai_setup), "Apply to Pi (--setup)");
+    }
 
     g_string_free(display, TRUE);
     g_free(out);
     g_free(err_s);
 }
 
-static void on_pamela_test(GtkButton *btn, gpointer user_data) {
-    (void)btn;
-    SettingsApp *app = user_data;
-    gtk_widget_set_sensitive(app->btn_ai_test, FALSE);
-    gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Testing...");
-    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
-    gtk_text_buffer_set_text(buf, "Running ivy-pi --dry-run \"toggle mission control\"...", -1);
+static char *ivy_pi_binary(void) {
+    char *local = g_build_filename(g_get_home_dir(), ".local", "bin", "ivy-pi", NULL);
+    if (access(local, X_OK) == 0) return local;
+    g_free(local);
+    return g_strdup("ivy-pi");
+}
 
-    char *local_bin = g_build_filename(g_get_home_dir(), ".local", "bin", "ivy-pi", NULL);
-    const char *bin = (access(local_bin, X_OK) == 0) ? local_bin : "ivy-pi";
+static void run_ivy_pi_async(SettingsApp *app, GtkWidget *btn, const char *busy_label,
+                             const char *what, const char *arg) {
+    gtk_widget_set_sensitive(app->btn_ai_test, FALSE);
+    if (app->btn_ai_setup) gtk_widget_set_sensitive(app->btn_ai_setup, FALSE);
+    gtk_button_set_label(GTK_BUTTON(btn), busy_label);
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
+    char *running = g_strdup_printf("Running ivy-pi %s...", what);
+    gtk_text_buffer_set_text(buf, running, -1);
+    g_free(running);
+
+    char *bin = ivy_pi_binary();
     GError *err = NULL;
     GSubprocess *proc = g_subprocess_new(
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
-        &err, bin, "--dry-run", "toggle mission control", NULL);
-    g_free(local_bin);
+        &err, bin, arg, NULL);
+    g_free(bin);
 
     if (!proc) {
         gtk_text_buffer_set_text(buf, err ? err->message : "Failed to run ivy-pi", -1);
         if (err) g_error_free(err);
         gtk_widget_set_sensitive(app->btn_ai_test, TRUE);
-        gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pi (--dry-run)");
+        gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pamela (--check)");
+        if (app->btn_ai_setup) {
+            gtk_widget_set_sensitive(app->btn_ai_setup, TRUE);
+            gtk_button_set_label(GTK_BUTTON(app->btn_ai_setup), "Apply to Pi (--setup)");
+        }
         return;
     }
     g_subprocess_communicate_utf8_async(proc, NULL, NULL, on_ai_test_done, app);
     g_object_unref(proc);
+}
+
+static void on_pamela_test(GtkButton *btn, gpointer user_data) {
+    run_ivy_pi_async(user_data, GTK_WIDGET(btn), "Testing...", "--check", "--check");
+}
+
+static void on_pamela_setup(GtkButton *btn, gpointer user_data) {
+    run_ivy_pi_async(user_data, GTK_WIDGET(btn), "Applying...", "--setup", "--setup");
 }
 
 static void rebuild_skills_list(SettingsApp *app);
@@ -2945,9 +2991,16 @@ static GtkWidget *build_pamela_page(SettingsApp *app) {
     add_card_row(api_card, "Save", "Write ~/.config/ivy/ai.json securely", btn_save, NULL);
 
     GtkWidget *test_card = add_group(page, "Diagnostics", NULL);
-    app->btn_ai_test = make_styled_btn("Test Pi (--dry-run)", "ivy-btn");
+    GtkWidget *btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    app->btn_ai_test = make_styled_btn("Test Pamela (--check)", "ivy-btn");
     g_signal_connect(app->btn_ai_test, "clicked", G_CALLBACK(on_pamela_test), app);
-    add_card_row(test_card, "Dry Run", "Test response without running commands", app->btn_ai_test, NULL);
+    gtk_box_pack_start(GTK_BOX(btn_box), app->btn_ai_test, FALSE, FALSE, 0);
+    app->btn_ai_setup = make_styled_btn("Apply to Pi (--setup)", "ivy-btn-primary");
+    g_signal_connect(app->btn_ai_setup, "clicked", G_CALLBACK(on_pamela_setup), app);
+    gtk_box_pack_start(GTK_BOX(btn_box), app->btn_ai_setup, FALSE, FALSE, 0);
+    add_card_row(test_card, "Setup & Check",
+                 "Apply writes Pi/Roam configs from ai.json; Check verifies pi, arch-mcp and Pamela chat",
+                 btn_box, NULL);
 
     maybe_add_sep(test_card);
     GtkWidget *twrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -2961,7 +3014,8 @@ static GtkWidget *build_pamela_page(SettingsApp *app) {
     gtk_style_context_add_class(gtk_widget_get_style_context(app->ai_test_text), "mono-out");
     gtk_widget_set_size_request(app->ai_test_text, -1, 88);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text)),
-                             "Click \"Test Pi (--dry-run)\" to verify the FreeAI provider, arch-mcp, and Pi setup.", -1);
+                             "Save, then Apply to Pi (--setup) to regenerate ~/.pi/agent configs. "
+                             "Test Pamela (--check) verifies the engine, arch-mcp and chat app.", -1);
     gtk_box_pack_start(GTK_BOX(twrap), app->ai_test_text, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(test_card), twrap, FALSE, FALSE, 0);
 
@@ -3510,7 +3564,7 @@ static GtkWidget *build_main_ui(SettingsApp *app) {
     add_sidebar_section(app, "apps-startup", "Apps & Startup",
                         "terminal foot launcher spotlight launchpad autostart login companion hide hidden visibility applications list",
                         "applications-other-symbolic", "#D35400", build_apps_startup_page(app));
-    add_sidebar_section(app, "pamela", "Pi AI",
+    add_sidebar_section(app, "pamela", "Pamela AI",
                         "ai assistant pi coding agent arch mcp roam api key model url freeai skills dry run",
                         "system-search-symbolic", "#8E44AD", build_pamela_page(app));
     add_sidebar_section(app, "general", "General",
