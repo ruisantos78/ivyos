@@ -16,7 +16,7 @@ launches the **Pi coding agent** with the full **arch-linux MCP** toolset.
 | `scripts/ivy-ai.py` | `~/.local/bin/ivy-ai` | Deprecated shim forwarding to `ivy-pi.py`/`ivy-pi` |
 | `pi/AGENTS.md` | `~/.pi/agent/AGENTS.md` (only if missing) | Pi global instructions (Arch-first, Ivy apps, confirm-before-destructive) |
 | `pi/skills/ivy-arch-agent/SKILL.md` | `~/.pi/agent/skills/ivy-arch-agent/SKILL.md` | Arch-management skill (research → secure install → safe update) |
-| `elephant/menus/ai.lua` | `~/.config/elephant/menus/ai.lua` | Elephant provider `menus:ai`: **Ask Pi** + **Open Pi Roam** (`@pi`, `@pamela`, `$`) |
+| `elephant/menus/ai.lua` | `~/.config/elephant/menus/ai.lua` | Elephant provider `menus:ai`: **Ask Pi** (Roam GUI) + **Open Pi Roam** + **Ask Pi (terminal)** (`@pi`, `@pamela`, `$`). Never name a Lua function `Terminal` — elephant reads a bool field of that name and panics; use `AskTerminal` |
 | `walker/config.toml` | `~/.config/walker/config.toml` | Prefixes `@pi `/`@pamela `/`$`, actions `ask` (default) / `roam` |
 | *(not in git)* | `~/.config/ivy/ai.json` | FreeAI base URL + API key (chmod 600) + model; read by everything |
 | *(generated)* | `~/.pi/agent/models.json`, `~/.config/pi/server/default/models.json` | Pi/Roam `freeai` provider; `apiKey` is a `!command` reading `ai.json` (no secret duplicated) |
@@ -29,17 +29,21 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
 
 ## Key facts
 
-- **Spotlight flow**: `$ Instalar o gimp` → elephant `Ask` → `ivy-pi --hex …`
-  → `foot -e pi "Instalar o gimp"` (cwd `$HOME`). Pi uses the
-  `ivy-arch-agent` skill + arch-linux MCP tools and does the work itself —
-  there is no `[y/N]` command confirmation anymore; the skill instructs
-  Pi to confirm before destructive actions.
-- **Pi Roam**: `ivy-pi --roam [prompt]` ensures `pi-roam` is running
-  (`pi-roam start` if needed), opens `http://localhost:<port from
-  pi-roam status, default 8799>/` via `xdg-open`, and copies the prompt to
-  the clipboard with `wl-copy`. Roam has **no CLI to inject a prompt into
-  a session** (verified against pi.dev/roam + pi-roam README) — paste it
-  into the new Roam session. On Linux Roam is web-only (no desktop app).
+- **Spotlight flow (graphical, no terminal)**: `$ Instalar o gimp` →
+  elephant `Ask` → `ivy-pi --roam --hex …` → fresh owner link from
+  `pi-roam login --link` opened as `google-chrome --app=<link>`
+  (frameless messenger-style window, like pi.dev/roam screenshots;
+  `IVY_PI_BROWSER` overrides, `xdg-open` fallback). The prompt is copied
+  to the clipboard (`wl-copy`/`xclip`, else `~/.cache/ivy-pi/roam-prompt.txt`)
+  + notification — Roam's page code has **no prompt URL param** (only
+  `app`/`view`/`from`/`state`), so paste it in the composer and send.
+  **Ask Pi (terminal)** (`ivy-pi --terminal`) is the fallback TUI entry.
+  Inside Roam, Pi uses the `ivy-arch-agent` skill + arch-linux MCP tools;
+  the skill instructs it to confirm before destructive actions.
+- **Pi Roam**: `ivy-pi --roam [prompt]` (also the Spotlight default).
+  `pi-roam login --link` prints a one-time owner sign-in link (valid
+  10 min, starts the server if needed) — capture that URL, never log/commit
+  it. On Linux Roam is web-only (no desktop app).
 - **arch-mcp pin**: plain `uvx arch-ops-server` currently crashes
   (`Server.list_resources` removed in mcp SDK 2.x). The generated config
   uses `uvx --with 'mcp<2' arch-ops-server`. Drop the pin when upstream

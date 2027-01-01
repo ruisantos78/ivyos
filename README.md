@@ -217,11 +217,13 @@ Settings panes (9 sections):
 Reference configs for **Walker + Elephant + Pi** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
 press `Enter` on **Ask Pi** or type `@pi <request>` / `$ <request>`
-(e.g. `$ Instalar o gimp`) to open Pi in a terminal with the prompt
-pre-filled; Pi then drives the `arch-linux` MCP tools itself. **Open Pi Roam**
-starts the local Roam server (`pi-roam`, http://localhost:8799) and opens the
-messenger-style web UI (the prompt is copied to the clipboard to paste into
-the Roam session — Roam has no CLI prompt-injection flag). One-time setup:
+(e.g. `$ Instalar o gimp`) to open the **Pi Roam graphical messenger UI**
+(local `pi-roam` server on http://localhost:8799, opened as a frameless
+Chrome app window — no terminal; sign-in is automatic via a fresh
+`pi-roam login --link`). Roam has no URL param to prefill a prompt, so the
+request is copied to the clipboard to paste into the Roam composer; the
+agent then drives the `arch-linux` MCP tools itself. **Ask Pi (terminal)**
+is the secondary entry (`ivy-pi --terminal`, Pi TUI in foot). One-time setup:
 
 ```sh
 # Pi CLI (Node >= 22.19) + uv for arch-mcp + optional Pi Roam (alpha, web UI)

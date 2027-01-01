@@ -9,10 +9,13 @@ compatibility shim) with the Pi coding agent (https://pi.dev/):
 - System management: the Arch Linux MCP server
   (https://github.com/nihalxkumar/arch-mcp, run via `uvx arch-ops-server`)
   registered in ~/.pi/agent/mcp.json, plus the `ivy-arch-agent` Pi skill.
-- Messenger-style UI: Pi Roam (https://pi.dev/roam), a local web server
-  (`pi-roam`, port 8799) opened in the browser with `--roam`. Roam has no
-  CLI flag to inject a prompt into a session, so the Spotlight prompt is
-  copied to the clipboard to paste into the Roam session.
+- Messenger-style UI (default from Spotlight): Pi Roam
+  (https://pi.dev/roam), a local web server (`pi-roam`, port 8799) opened
+  as a graphical app window (`chrome --app=…`, no terminal). Roam has no
+  URL param to prefill a prompt (verified in its page code: only
+  app/view/from/state), so the Spotlight prompt is copied to the clipboard
+  to paste into the Roam composer. `--terminal` keeps the Pi TUI in foot
+  as a fallback.
 
 Credentials stay in ~/.config/ivy/ai.json (mode 0600, written by
 ivy-settings); models.json only references them via a `!command` lookup,
@@ -296,7 +299,79 @@ def roam_url(pi_roam: str) -> str:
     return f"http://localhost:{port}/"
 
 
+def notify(title: str, body: str) -> None:
+    if shutil.which("notify-send"):
+        try:
+            subprocess.Popen(
+                ["notify-send", title, body],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except Exception:
+            pass
+
+
+def copy_prompt(prompt: str) -> bool:
+    """Best-effort clipboard copy; falls back to a cache file the user can read."""
+    for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, input=prompt, text=True, timeout=5, check=False)
+                return True
+            except Exception:
+                pass
+    try:
+        cache = os.path.join(
+            os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+            "ivy-pi", "roam-prompt.txt",
+        )
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as fh:
+            fh.write(prompt)
+    except OSError:
+        pass
+    return False
+
+
+def capture_owner_link(pi_roam: str) -> str | None:
+    """Fresh one-time owner sign-in link from `pi-roam login --link` (starts server if needed)."""
+    try:
+        res = subprocess.run(
+            [pi_roam, "login", "--link"], capture_output=True, text=True, timeout=60
+        )
+        match = re.search(r"https?://[^\s\"']*sign-in/owner[^\s\"']*", res.stdout + res.stderr)
+        if match:
+            return match.group(0)
+    except Exception:
+        pass
+    return None
+
+
+def launch_roam_gui(url: str) -> None:
+    """Open Roam as a frameless app window (like the pi.dev/roam screenshot), no terminal."""
+    override = os.environ.get("IVY_PI_BROWSER", "").strip()
+    candidates: list[list[str]] = []
+    if override:
+        candidates.append([override, url])
+    for name in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser"):
+        found = find_binary(name)
+        if found:
+            candidates.append([found, f"--app={url}"])
+    if shutil.which("xdg-open"):
+        candidates.append([shutil.which("xdg-open"), url])
+    for cmd in candidates:
+        try:
+            subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return
+        except Exception:
+            continue
+
+
 def open_roam(prompt: str) -> int:
+    """Open the Pi Roam graphical messenger UI (web app window), prompt on the clipboard."""
     pi_roam = find_binary("pi-roam")
     terminal = os.environ.get("IVY_TERMINAL", "foot").strip() or "foot"
     if not pi_roam:
@@ -305,6 +380,7 @@ def open_roam(prompt: str) -> int:
             "  curl -fsSL https://pi.dev/roam/install.sh | sh\n"
             "then run: ivy-pi --roam"
         )
+        notify("Pi Roam não instalado", "curl -fsSL https://pi.dev/roam/install.sh | sh")
         if sys.stdin.isatty() and sys.stdout.isatty():
             print(hint)
             return 1
@@ -313,38 +389,19 @@ def open_roam(prompt: str) -> int:
         )
         return 1
 
-    try:
-        status = subprocess.run(
-            [pi_roam, "status"], capture_output=True, text=True, timeout=10
-        )
-        running = status.returncode == 0 and "8799" in (status.stdout + status.stderr) or (
-            status.returncode == 0 and "running" in (status.stdout + status.stderr).lower()
-        )
-    except Exception:
-        running = False
-    if not running:
-        try:
-            subprocess.run([pi_roam, "start"], capture_output=True, text=True, timeout=60)
-        except Exception:
-            pass
-
-    url = roam_url(pi_roam)
-    if prompt and shutil.which("wl-copy"):
-        try:
-            subprocess.run(["wl-copy", prompt], check=False, timeout=5)
-        except Exception:
-            pass
-    opener = shutil.which("xdg-open")
-    if opener:
-        subprocess.Popen(
-            [opener, url],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    print(f"Pi Roam: {url}")
+    # Fresh owner link signs the browser in even on first run; Roam has no
+    # URL param to prefill a prompt, so the prompt goes to the clipboard.
+    url = capture_owner_link(pi_roam) or roam_url(pi_roam)
+    copied = copy_prompt(prompt) if prompt else False
+    launch_roam_gui(url)
+    print(f"Pi Roam: {roam_url(pi_roam)}")
     if prompt:
-        print(f"Prompt copied to clipboard (paste in Roam): {prompt}")
+        where = "clipboard" if copied else "~/.cache/ivy-pi/roam-prompt.txt (instale wl-clipboard p/ copiar)"
+        print(f"Prompt ({where}): {prompt}")
+        notify(
+            "Pi Roam aberto",
+            f"Cole o pedido (Ctrl+V) no composer e envie: {prompt}",
+        )
     return 0
 
 
@@ -410,7 +467,8 @@ def print_dry_run(ai: dict, prompt: str) -> int:
     if prompt:
         print(f"prompt: {prompt}")
         _pi = find_binary("pi") or "pi"
-        print(f"terminal command: foot -e {' '.join(pi_command(_pi, prompt, False))}")
+        print(f"spotlight (default): Pi Roam graphical window, prompt to clipboard")
+        print(f"terminal command (--terminal): foot -e {' '.join(pi_command(_pi, prompt, False))}")
         print(f"print command: {' '.join(pi_command(_pi, prompt, True))}")
         print(f"roam: {roam_url(find_binary('pi-roam')) if find_binary('pi-roam') else 'not installed'}")
     return 0
@@ -447,7 +505,7 @@ def parse_args(argv: list[str]) -> dict:
     opts = {
         "dry_run": False, "in_terminal": False, "prompt_dmenu": False,
         "hex_mode": False, "setup": False, "roam": False, "print": False,
-        "check": False, "parts": [],
+        "check": False, "terminal": False, "parts": [],
     }
     i = 0
     while i < len(argv):
@@ -466,6 +524,8 @@ def parse_args(argv: list[str]) -> dict:
             opts["print"] = True
         elif arg == "--check":
             opts["check"] = True
+        elif arg == "--terminal":
+            opts["terminal"] = True
         elif arg == "--hex":
             opts["hex_mode"] = True
             if i + 1 >= len(argv):
@@ -474,7 +534,7 @@ def parse_args(argv: list[str]) -> dict:
             opts["parts"].append(argv[i])
         elif arg in ("-h", "--help"):
             print(__doc__)
-            print("usage: ivy-pi [--setup|--check|--roam|--print|-p] [--dry-run] [prompt...]")
+            print("usage: ivy-pi [--setup|--check|--roam|--terminal|--print|-p] [--dry-run] [prompt...]")
             raise SystemExit(0)
         else:
             opts["parts"].append(arg)
@@ -537,11 +597,14 @@ def main() -> int:
     if opts["print"]:
         res = subprocess.run(pi_command(pi_bin, prompt, mode_print=True))
         return res.returncode
-    if opts["in_terminal"] or (interactive_tty and not opts["prompt_dmenu"]):
+    if opts["in_terminal"] or (interactive_tty and not opts["prompt_dmenu"] and not opts["terminal"]):
         os.chdir(os.path.expanduser("~"))
         os.execvp(pi_bin, pi_command(pi_bin, prompt, mode_print=False))
         return 0
-    return spawn_terminal(pi_bin, prompt)
+    if opts["terminal"]:
+        return spawn_terminal(pi_bin, prompt)
+    # Spotlight / detached launch: graphical Pi Roam messenger window, no terminal.
+    return open_roam(prompt)
 
 
 if __name__ == "__main__":

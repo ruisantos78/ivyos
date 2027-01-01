@@ -11,6 +11,7 @@ SearchName = false
 Actions = {
     ask = "lua:Ask",
     roam = "lua:Roam",
+    terminal = "lua:AskTerminal",
 }
 
 local function to_hex(str)
@@ -47,7 +48,7 @@ function GetEntries()
     return {
         {
             Text = "Ask Pi",
-            Subtext = "Press Enter to ask Pi (or type @pi / $ <request>) — Arch agent with arch-mcp",
+            Subtext = "Opens Pi Roam (graphical messenger) — Arch agent with arch-mcp; or type @pi / $ <request>",
             Value = "ask",
             Icon = "system-search",
             Keywords = { "pi", "@pi", "pamela", "ia", "ai", "llm", "instalar", "install", "arch", "ask", "ajuda" },
@@ -58,6 +59,13 @@ function GetEntries()
             Value = "roam",
             Icon = "web-browser",
             Keywords = { "roam", "pi roam", "web", "messenger", "chat" },
+        },
+        {
+            Text = "Ask Pi (terminal)",
+            Subtext = "Pi CLI TUI in a terminal (fallback, with arch-mcp)",
+            Value = "terminal",
+            Icon = "utilities-terminal",
+            Keywords = { "terminal", "tui", "cli", "console" },
         },
     }
 end
@@ -81,13 +89,7 @@ local function strip_prefix(q)
     return q
 end
 
-function Ask(value, args, query)
-    -- Walker dispatches Return to the default action ("ask") regardless of
-    -- the selected entry, so route the Roam entry here by its Value.
-    if value == "roam" then
-        Roam(value, args, query)
-        return
-    end
+local function entry_query(args, query)
     local q = trim(args or "")
     if q == "" then
         local q_raw = trim(query or "")
@@ -95,12 +97,36 @@ function Ask(value, args, query)
             q = q_raw
         end
     end
-    q = strip_prefix(q)
-    if q == "" then
-        launch_ivy_pi("--prompt-dmenu")
+    return strip_prefix(q)
+end
+
+function Ask(value, args, query)
+    -- Walker dispatches Return to the default action ("ask") regardless of
+    -- the selected entry, so route the other entries here by their Value.
+    -- Ask Pi = graphical Pi Roam messenger window (no terminal).
+    if value == "roam" then
+        Roam(value, args, query)
         return
     end
-    launch_ivy_pi("--hex " .. to_hex(q))
+    if value == "terminal" then
+        AskTerminal(value, args, query)
+        return
+    end
+    local q = entry_query(args, query)
+    if q == "" then
+        launch_ivy_pi("--roam")
+        return
+    end
+    launch_ivy_pi("--roam --hex " .. to_hex(q))
+end
+
+function AskTerminal(value, args, query)
+    local q = entry_query(args, query)
+    if q == "" then
+        launch_ivy_pi("--terminal --prompt-dmenu")
+        return
+    end
+    launch_ivy_pi("--terminal --hex " .. to_hex(q))
 end
 
 function Roam(value, args, query)

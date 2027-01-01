@@ -50,6 +50,7 @@ provider = "calc"
 
 [providers.actions]
 "menus:ai" = [
-  { action = "ask", label = "ask Pi", default = true, bind = "Return", after = "Close" },
+  { action = "ask", label = "ask Pi (Roam)", default = true, bind = "Return", after = "Close" },
   { action = "roam", label = "open Pi Roam (web)", after = "Close" },
+  { action = "terminal", label = "ask Pi (terminal)", after = "Close" },
 ]

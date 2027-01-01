@@ -78,12 +78,17 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   skill `ivy-arch-agent` (`pi/skills/` no repo → `~/.pi/agent/skills/`).
   `ivy-pi --setup` gera todos os configs (Pi CLI e Pi Roam); `--check` valida
   `pi`/`uvx`/arch-mcp (22 tools)/`pi-roam`. **Pi Roam** (https://pi.dev/roam,
-  alpha, `pi-roam` em `http://localhost:8799`, UI web estilo messenger) abre via
-  **Open Pi Roam** no Spotlight (`ivy-pi --roam`): sobe o servidor, abre o
-  browser e copia o prompt p/ clipboard (Roam não tem flag p/ injetar prompt
-  em sessão). Integrada ao Walker/Elephant em `walker/config.toml` e
-  `elephant/menus/ai.lua` — acionada via **Ask Pi**, `@pi <pedido>` ou
-  `$ <pedido>` (ex.: `$ Instalar o gimp`); `@pamela` continua funcionando.
+  alpha, `pi-roam` em `http://localhost:8799`, UI gráfica estilo messenger como
+  na foto do site) é o **padrão do Spotlight, sem terminal**: **Ask Pi** /
+  `ivy-pi --roam` captura o owner link de `pi-roam login --link` (sign-in
+  automático, 10 min, nunca logar o token) e abre `chrome --app=<link>`
+  (fallback `xdg-open`); o prompt vai p/ clipboard (Roam não tem param de
+  prompt na URL — só `app`/`view`/`from`/`state`) + notify. **Ask Pi
+  (terminal)** (`ivy-pi --terminal`) fica como fallback TUI. Integrada ao
+  Walker/Elephant em `walker/config.toml` e `elephant/menus/ai.lua` — acionada
+  via **Ask Pi**, `@pi <pedido>` ou `$ <pedido>` (ex.: `$ Instalar o gimp`);
+  `@pamela` continua funcionando. Cuidado no Lua: função global `Terminal`
+  colide com o campo bool do Elephant e derruba o daemon — usar `AskTerminal`.
   Overrides por env: `IVY_AI_URL`, `IVY_AI_API_KEY`, `IVY_AI_MODEL` (legados),
   `FREEAI_API_KEY`.
 - **Skills do workspace (`.agents/skills/`)**: `.agents/skills/ivy-apps/SKILL.md`
