@@ -5,7 +5,7 @@ Cache = false
 FixedOrder = true
 MinScore = 0
 HideFromProviderlist = false
-Description = "Ask Pamela (AI command assistant) for shell commands"
+Description = "Ask Pamela"
 SearchName = false
 
 Actions = {
@@ -26,8 +26,10 @@ local trigger_words = {
     ["ia"] = true,
     ["ai"] = true,
     ["ask"] = true,
+    ["pi"] = true,
     ["pamela"] = true,
     ["@pamela"] = true,
+    ["@pi"] = true,
     ["llm"] = true,
     ["instalar"] = true,
     ["install"] = true,
@@ -40,21 +42,30 @@ function GetEntries()
     return {
         {
             Text = "Ask Pamela",
-            Subtext = "Press Enter to ask Pamela (or type @pamela / $ <request>)",
             Value = "ask",
             Icon = "system-search",
-            Keywords = { "pamela", "@pamela", "ia", "ai", "llm", "instalar", "install", "ask", "ajuda" },
+            Keywords = { "pamela", "@pamela", "@pi", "pi", "ia", "ai", "llm", "instalar", "install", "ask", "ajuda" },
         },
     }
 end
 
-local function launch_ivy_ai(args_str)
+local function launch_ivy_pi(args_str)
     os.execute(
-        "sh -c 'bin=$(command -v ivy-ai || printf %s \"$HOME/.local/bin/ivy-ai\"); "
+        "sh -c 'bin=$(command -v ivy-pi || printf %s \"$HOME/.local/bin/ivy-pi\"); "
         .. "exec \"$bin\" "
         .. args_str
         .. "' >/dev/null 2>&1 &"
     )
+end
+
+local function strip_prefix(q)
+    local lower = string.lower(q)
+    for _, prefix in ipairs({ "@pamela", "@pi", "pamela" }) do
+        if lower:sub(1, #prefix) == prefix and q:sub(#prefix + 1, #prefix + 1):match("%s") then
+            return trim(q:sub(#prefix + 1))
+        end
+    end
+    return q
 end
 
 function Ask(value, args, query)
@@ -65,12 +76,10 @@ function Ask(value, args, query)
             q = q_raw
         end
     end
-    if string.lower(q):sub(1, 7) == "@pamela" and q:sub(8, 8):match("%s") then
-        q = trim(q:sub(8))
-    end
+    q = strip_prefix(q)
     if q == "" then
-        launch_ivy_ai("--prompt-dmenu")
+        launch_ivy_pi("--chat")
         return
     end
-    launch_ivy_ai("--hex " .. to_hex(q))
+    launch_ivy_pi("--chat --hex " .. to_hex(q))
 end

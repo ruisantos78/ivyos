@@ -11,7 +11,7 @@ system menus, launchers, overview, and settings.
 - [Login Screen](#login-screen)
 - [Desktop & Top Menu Bar](#desktop--top-menu-bar)
 - [Ivy System Menu](#ivy-system-menu)
-- [Spotlight & Pamela AI](#spotlight--pamela-ai)
+- [Spotlight & Pi AI](#spotlight--pi-ai)
 - [App Launcher](#app-launcher)
 - [Mission Board](#mission-board)
 - [Ivy Settings](#ivy-settings)
@@ -55,13 +55,13 @@ Settings, App Launcher, Mission Board, Restart, Shut Down, and Logout.
 
 ---
 
-## Spotlight & Pamela AI
+## Spotlight & Pi AI
 
 Spotlight launcher (`ivy-spotlight` powered by Walker + Elephant) with instant
-app search and integrated **Pamela AI** access via `Ask Pamela`, `@pamela`, or
-`$`.
+app search and integrated **Pi AI** access via `Ask Pi`, `@pi`, or `$`
+(Pi Roam web UI via `Open Pi Roam`).
 
-![Ivy OS Spotlight and Pamela AI](screenshots/spotlight.png)
+![Ivy OS Spotlight and Pi AI](screenshots/spotlight.png)
 
 ---
 
@@ -87,6 +87,6 @@ with quick close buttons and keyboard focus highlight.
 
 Native GTK3 settings application (`ivy-settings`) with an iPadOS-inspired
 sidebar covering Wi-Fi & Bluetooth, Display & Sound, Wallpaper, Desktop &
-Spaces, Keyboard, Trackpad, Apps & Startup, Pamela AI, and General.
+Spaces, Keyboard, Trackpad, Apps & Startup, Pi AI, and General.
 
 ![Ivy OS Settings](screenshots/settings.png)

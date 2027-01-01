@@ -42,8 +42,8 @@ yay -S --needed elephant elephant-menus elephant-desktopapplications walker-bin
 | --- | --- | --- |
 | **Compositor & build** | `rust`, `git`, `base-devel`, `pkgconf`, `wayland`, `wayland-protocols`, `libinput`, `seatd`, `mesa`, `libdrm`, `libglvnd`, `egl-wayland`, `libxkbcommon`, `pixman` | Building and running the Rust/Smithay compositor on TTY/KMS |
 | **Native C companion apps** | `gtk3`, `gtk-layer-shell`, `glib2`, `json-glib`, `librsvg` | Compiling and running `ivy-settings`, `ivy-wallpaper`, `ivy-launchpad`, `ivy-control-center`, `ivy-network-menu`, `ivy-app-menu`, `ivy-screenshot`, and SVG icons |
-| **Spotlight (Walker + Elephant)** | `gtk4`, `gtk4-layer-shell`, `poppler-glib`, plus AUR `walker-bin` (or `walker`), `elephant`, `elephant-menus`, `elephant-desktopapplications` | Spotlight launcher with Pamela AI (`Ask Pamela`, `@pamela`, `$`); falls back to `fuzzel` if unavailable |
-| **Shell, screenshot, media & scripts** | `foot`, `waybar`, `fuzzel`, `grim`, `slurp`, `wl-clipboard`, `libnotify`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python`, `ttf-dejavu` | Terminal, top bar, fallback launcher, screenshots, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pamela (`scripts/ivy-ai.py`) |
+| **Spotlight (Walker + Elephant)** | `gtk4`, `gtk4-layer-shell`, `poppler-glib`, plus AUR `walker-bin` (or `walker`), `elephant`, `elephant-menus`, `elephant-desktopapplications` | Spotlight launcher with Pi AI (`Ask Pi`, `@pi`, `$`) + Pi Roam entry; falls back to `fuzzel` if unavailable |
+| **Shell, screenshot, media & scripts** | `foot`, `waybar`, `fuzzel`, `grim`, `slurp`, `wl-clipboard`, `libnotify`, `brightnessctl`, `playerctl`, `alsa-utils`, `pipewire`, `pipewire-pulse`, `wireplumber`, `networkmanager`, `bluez`, `bluez-utils`, `python`, `ttf-dejavu` | Terminal, top bar, fallback launcher, screenshots, backlight, media/audio, Wi-Fi/Bluetooth controls, and Pi (`scripts/ivy-pi.py`; needs Pi CLI, Node >= 22.19, and `uv` for arch-mcp — see README) |
 
 ### Required User Groups & Services
 

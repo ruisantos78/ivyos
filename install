@@ -9,7 +9,11 @@
 #   1. pacman -Syu --needed <build, compositor, companion apps, Spotlight deps,
 #      screenshot, shell, audio, network packages>
 #   2. AUR (yay/paru): elephant, elephant-menus, elephant-desktopapplications,
-#      walker-bin (fallback: walker) for Spotlight + Pamela AI
+#      walker-bin (fallback: walker) for Spotlight + Pi AI
+#   2b. Pi tools via npm into ~/.local: pi (@earendil-works/pi-coding-agent)
+#      and pi-roam (@earendil-works/pi-roam); arch-mcp runs via uvx (pacman
+#      step 1). After configs (step 7), `ivy-pi --setup` writes the Pi/Roam
+#      agent configs (~/.pi/agent, ~/.config/pi).
 #   3. usermod -aG video,input,seat,audio "$USER"
 #   4. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber
@@ -36,6 +40,7 @@ DRY_RUN=0
 ASSUME_YES=0
 SKIP_PACMAN=0
 SKIP_AUR=0
+SKIP_PI=0
 SKIP_GROUPS=0
 SKIP_SERVICES=0
 SKIP_BUILD=0
@@ -60,6 +65,10 @@ PACKAGES=(
   brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
   networkmanager bluez bluez-utils python ttf-dejavu
+  # Pi AI: Pi CLI (npm, needs Node >= 22.19) + uv/uvx for the arch-mcp server;
+  # pi-roam itself is installed from npm in step 2b (see install_pi_tools).
+  # Pamela is summoned with Cmd+Esc (no tray icon).
+  nodejs npm uv
 )
 
 ELEPHANT_AUR_PACKAGES=(
@@ -85,6 +94,7 @@ Options:
   --overwrite-config   Overwrite existing config files (backs them up to *.bak.<timestamp>)
   --skip-pacman        Skip the official pacman install/upgrade step
   --skip-aur           Skip installing Walker + Elephant from the AUR
+  --skip-pi            Skip installing Pi CLI + Pi Roam (npm) and ivy-pi --setup
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
@@ -222,6 +232,36 @@ install_aur_spotlight() {
   fi
 }
 
+install_pi_tools() {
+  # Pi CLI + Pi Roam from npm into ~/.local (same layout the official
+  # pi.dev installers use; no sudo, survives as ~/.local/bin/{pi,pi-roam}).
+  # Optional-but-core for Spotlight's Pi AI: failures warn, never abort.
+  local npm_cmd=(npm install -g --prefix "$HOME/.local" --ignore-scripts)
+  if [ "$DRY_RUN" -eq 1 ]; then
+    print_cmd "${npm_cmd[@]}" @earendil-works/pi-coding-agent
+    print_cmd "${npm_cmd[@]}" @earendil-works/pi-roam
+    return 0
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    warn "npm not found (nodejs/npm come from the pacman step); skipping Pi tools — install Node >= 22.19 and re-run, or: npm install -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent"
+    return 0
+  fi
+  if command -v pi >/dev/null 2>&1 || [ -x "$HOME/.local/bin/pi" ]; then
+    log "Pi CLI already installed, skipping"
+  else
+    log "Installing Pi CLI (@earendil-works/pi-coding-agent) into ~/.local..."
+    run_tty "${npm_cmd[@]}" @earendil-works/pi-coding-agent \
+      || warn "Pi CLI install failed (continuing): npm install -g @earendil-works/pi-coding-agent — or use https://pi.dev/install.sh"
+  fi
+  if command -v pi-roam >/dev/null 2>&1 || [ -x "$HOME/.local/bin/pi-roam" ]; then
+    log "Pi Roam already installed, skipping"
+  else
+    log "Installing Pi Roam (@earendil-works/pi-roam, alpha web UI) into ~/.local..."
+    run_tty "${npm_cmd[@]}" @earendil-works/pi-roam \
+      || warn "Pi Roam install failed (continuing): npm install -g @earendil-works/pi-roam — or use https://pi.dev/roam/install.sh"
+  fi
+}
+
 confirm() {
   [ "$ASSUME_YES" -eq 1 ] && return 0
   [ "$DRY_RUN" -eq 1 ] && return 0
@@ -280,6 +320,7 @@ while [ $# -gt 0 ]; do
     --overwrite-config) OVERWRITE_CONFIG=1 ;;
     --skip-pacman) SKIP_PACMAN=1 ;;
     --skip-aur) SKIP_AUR=1 ;;
+    --skip-pi) SKIP_PI=1 ;;
     --skip-groups) SKIP_GROUPS=1 ;;
     --skip-services) SKIP_SERVICES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
@@ -355,6 +396,13 @@ else
   install_aur_spotlight
 fi
 
+# ---------------------------------------------------------- 2b. Pi tools
+if [ "$SKIP_PI" -eq 1 ]; then
+  warn "skipping Pi tools step (--skip-pi)"
+else
+  install_pi_tools
+fi
+
 # --------------------------------------------------------------- 3. groups
 if [ "$SKIP_GROUPS" -eq 1 ]; then
   warn "skipping group step (--skip-groups)"
@@ -422,6 +470,18 @@ copy_config "$INSTALL_DIR/walker/config.toml"     "$HOME/.config/walker/config.t
 copy_config "$INSTALL_DIR/elephant/elephant.toml" "$HOME/.config/elephant/elephant.toml" 644
 copy_config "$INSTALL_DIR/elephant/menus/ai.lua"  "$HOME/.config/elephant/menus/ai.lua" 644
 
+# ------------------------------------------------------------- 8. Pi setup
+if [ "$SKIP_PI" -eq 1 ] || [ "$SKIP_BUILD" -eq 1 ]; then
+  warn "skipping ivy-pi --setup (--skip-pi or --skip-build)"
+elif [ -x "$HOME/.local/bin/ivy-pi" ]; then
+  log "Writing Pi agent configs (FreeAI provider + arch-mcp + ivy-arch-agent skill; ivy-pi --setup)..."
+  # --setup ends with --check, which runs `pi mcp list` and downloads the
+  # arch-ops-server via uvx on first use; never abort the install for it.
+  run_warn 0 "$HOME/.local/bin/ivy-pi" --setup
+else
+  warn "ivy-pi not found at ~/.local/bin/ivy-pi; run 'make install-user && ivy-pi --setup' afterwards"
+fi
+
 # ------------------------------------------------------------------- done
 if [ "$DRY_RUN" -eq 1 ]; then
   log "Dry run complete — nothing was changed. Re-run without --dry-run to install."
@@ -437,4 +497,7 @@ cat <<EOF
   3. Configs: ~/.config/ivy/config.toml, ~/.config/walker/config.toml,
      ~/.config/elephant/ (existing files were preserved; re-run with
      --overwrite-config to reset them to the shipped defaults)
+  4. Pi AI (Spotlight \$ / @pi): set your freeai.com API key in
+     ivy-settings > Pi AI, then verify with:  ivy-pi --check
+     (Pi CLI + Pi Roam were installed into ~/.local/bin; arch-mcp via uvx)
 EOF

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pamela
+Comment=Chat with Pamela
+Exec=ivy-pi-chat
+Icon=system-search
+Categories=Utility;
+Terminal=false
