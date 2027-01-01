@@ -1,15 +1,16 @@
 Name = "ai"
-NamePretty = "Pamela"
+NamePretty = "Pi"
 Icon = "system-search"
 Cache = false
 FixedOrder = true
 MinScore = 0
 HideFromProviderlist = false
-Description = "Ask Pamela (AI command assistant) for shell commands"
+Description = "Ask Pi (Arch Linux agent, FreeAI + arch-mcp) or open Pi Roam (web)"
 SearchName = false
 
 Actions = {
     ask = "lua:Ask",
+    roam = "lua:Roam",
 }
 
 local function to_hex(str)
@@ -26,38 +27,67 @@ local trigger_words = {
     ["ia"] = true,
     ["ai"] = true,
     ["ask"] = true,
+    ["pi"] = true,
+    ["roam"] = true,
+    ["arch"] = true,
     ["pamela"] = true,
     ["@pamela"] = true,
+    ["@pi"] = true,
     ["llm"] = true,
     ["instalar"] = true,
     ["install"] = true,
     ["ajuda"] = true,
+    ["ask pi"] = true,
     ["ask pamela"] = true,
     ["pamela ai"] = true,
+    ["pi roam"] = true,
 }
 
 function GetEntries()
     return {
         {
-            Text = "Ask Pamela",
-            Subtext = "Press Enter to ask Pamela (or type @pamela / $ <request>)",
+            Text = "Ask Pi",
+            Subtext = "Press Enter to ask Pi (or type @pi / $ <request>) — Arch agent with arch-mcp",
             Value = "ask",
             Icon = "system-search",
-            Keywords = { "pamela", "@pamela", "ia", "ai", "llm", "instalar", "install", "ask", "ajuda" },
+            Keywords = { "pi", "@pi", "pamela", "ia", "ai", "llm", "instalar", "install", "arch", "ask", "ajuda" },
+        },
+        {
+            Text = "Open Pi Roam",
+            Subtext = "Pi Roam web UI (messenger-style sessions) at http://localhost:8799",
+            Value = "roam",
+            Icon = "web-browser",
+            Keywords = { "roam", "pi roam", "web", "messenger", "chat" },
         },
     }
 end
 
-local function launch_ivy_ai(args_str)
+local function launch_ivy_pi(args_str)
     os.execute(
-        "sh -c 'bin=$(command -v ivy-ai || printf %s \"$HOME/.local/bin/ivy-ai\"); "
+        "sh -c 'bin=$(command -v ivy-pi || printf %s \"$HOME/.local/bin/ivy-pi\"); "
         .. "exec \"$bin\" "
         .. args_str
         .. "' >/dev/null 2>&1 &"
     )
 end
 
+local function strip_prefix(q)
+    local lower = string.lower(q)
+    for _, prefix in ipairs({ "@pamela", "@pi", "pamela", "pi roam" }) do
+        if lower:sub(1, #prefix) == prefix and q:sub(#prefix + 1, #prefix + 1):match("%s") then
+            return trim(q:sub(#prefix + 1))
+        end
+    end
+    return q
+end
+
 function Ask(value, args, query)
+    -- Walker dispatches Return to the default action ("ask") regardless of
+    -- the selected entry, so route the Roam entry here by its Value.
+    if value == "roam" then
+        Roam(value, args, query)
+        return
+    end
     local q = trim(args or "")
     if q == "" then
         local q_raw = trim(query or "")
@@ -65,12 +95,26 @@ function Ask(value, args, query)
             q = q_raw
         end
     end
-    if string.lower(q):sub(1, 7) == "@pamela" and q:sub(8, 8):match("%s") then
-        q = trim(q:sub(8))
-    end
+    q = strip_prefix(q)
     if q == "" then
-        launch_ivy_ai("--prompt-dmenu")
+        launch_ivy_pi("--prompt-dmenu")
         return
     end
-    launch_ivy_ai("--hex " .. to_hex(q))
+    launch_ivy_pi("--hex " .. to_hex(q))
+end
+
+function Roam(value, args, query)
+    local q = trim(args or "")
+    if q == "" then
+        local q_raw = trim(query or "")
+        if q_raw ~= "" and not trigger_words[string.lower(q_raw)] then
+            q = q_raw
+        end
+    end
+    q = strip_prefix(q)
+    if q == "" then
+        launch_ivy_pi("--roam")
+    else
+        launch_ivy_pi("--roam --hex " .. to_hex(q))
+    end
 end

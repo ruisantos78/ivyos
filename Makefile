@@ -71,13 +71,18 @@ install-user: apps
 		echo "install -m755 scripts/ivy-spotlight.sh $(LOCAL_BIN)/ivy-spotlight"; \
 		install -m755 scripts/ivy-spotlight.sh $(LOCAL_BIN)/ivy-spotlight; \
 	fi
-	@if [ -f scripts/ivy-ai.py ]; then \
-		echo "install -m755 scripts/ivy-ai.py $(LOCAL_BIN)/ivy-ai"; \
+	@if [ -f scripts/ivy-pi.py ]; then \
+		echo "install -m755 scripts/ivy-pi.py $(LOCAL_BIN)/ivy-pi"; \
+		install -m755 scripts/ivy-pi.py $(LOCAL_BIN)/ivy-pi; \
+		echo "install -m755 scripts/ivy-ai.py $(LOCAL_BIN)/ivy-ai (Pamela shim)"; \
 		install -m755 scripts/ivy-ai.py $(LOCAL_BIN)/ivy-ai; \
-		echo "ln -sf ivy-ai $(LOCAL_BIN)/pamela"; \
-		ln -sf ivy-ai "$(LOCAL_BIN)/pamela"; \
-		echo "ln -sf ivy-ai $(LOCAL_BIN)/pam"; \
-		ln -sf ivy-ai "$(LOCAL_BIN)/pam"; \
+		echo "ln -sf ivy-pi $(LOCAL_BIN)/pamela"; \
+		ln -sf ivy-pi "$(LOCAL_BIN)/pamela"; \
+		echo "ln -sf ivy-pi $(LOCAL_BIN)/pam"; \
+		ln -sf ivy-pi "$(LOCAL_BIN)/pam"; \
+		echo "install -Dm644 pi/AGENTS.md pi/skills/ivy-arch-agent/SKILL.md $(HOME)/.local/share/ivy/pi/..."; \
+		install -Dm644 pi/AGENTS.md "$(HOME)/.local/share/ivy/pi/AGENTS.md"; \
+		install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(HOME)/.local/share/ivy/pi/skills/ivy-arch-agent/SKILL.md"; \
 	fi
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "install -Dm644 resources/ivy-settings.svg $(LOCAL_ICONS)/ivy-settings.svg"; \
@@ -109,13 +114,18 @@ update: install-user
 		echo "$(SUDO) install -m755 scripts/ivy-spotlight.sh $(OPT_DIR)/ivy-spotlight"; \
 		$(SUDO) install -m755 scripts/ivy-spotlight.sh "$(OPT_DIR)/ivy-spotlight"; \
 	fi
-	@if [ -f scripts/ivy-ai.py ]; then \
-		echo "$(SUDO) install -m755 scripts/ivy-ai.py $(OPT_DIR)/ivy-ai"; \
+	@if [ -f scripts/ivy-pi.py ]; then \
+		echo "$(SUDO) install -m755 scripts/ivy-pi.py $(OPT_DIR)/ivy-pi"; \
+		$(SUDO) install -m755 scripts/ivy-pi.py "$(OPT_DIR)/ivy-pi"; \
+		echo "$(SUDO) install -m755 scripts/ivy-ai.py $(OPT_DIR)/ivy-ai (Pamela shim)"; \
 		$(SUDO) install -m755 scripts/ivy-ai.py "$(OPT_DIR)/ivy-ai"; \
-		echo "$(SUDO) ln -sf ivy-ai $(OPT_DIR)/pamela"; \
-		$(SUDO) ln -sf ivy-ai "$(OPT_DIR)/pamela"; \
-		echo "$(SUDO) ln -sf ivy-ai $(OPT_DIR)/pam"; \
-		$(SUDO) ln -sf ivy-ai "$(OPT_DIR)/pam"; \
+		echo "$(SUDO) ln -sf ivy-pi $(OPT_DIR)/pamela"; \
+		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pamela"; \
+		echo "$(SUDO) ln -sf ivy-pi $(OPT_DIR)/pam"; \
+		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pam"; \
+		echo "$(SUDO) install -Dm644 pi/AGENTS.md pi/skills/ivy-arch-agent/SKILL.md $(OPT_DIR)/pi/..."; \
+		$(SUDO) install -Dm644 pi/AGENTS.md "$(OPT_DIR)/pi/AGENTS.md"; \
+		$(SUDO) install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(OPT_DIR)/pi/skills/ivy-arch-agent/SKILL.md"; \
 	fi
 	@if [ -f scripts/ivy-greeter-session.sh ]; then \
 		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \

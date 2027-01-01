@@ -67,20 +67,29 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   Guardas: não esconde com popup aberto (menu da própria barra), grab ativo
   ou foco de teclado na layer. Zona morta de 8px anti-flicker. Config:
   `behavior.autohide_menu_bar` (padrão `true`); Waybar com `"exclusive": false`.
-- **Pamela (assistente de IA do Ivy)** (`scripts/ivy-ai.py`, instalado em
-  `~/.local/bin/ivy-ai`): assistente de comandos Arch Linux via endpoint
-  compatível com OpenAI. Configuração e chave de API ficam em
-  `~/.config/ivy/ai.json` (`chmod 600`, fora do git; nunca versionar chaves).
-  Overrides por env: `IVY_AI_URL`, `IVY_AI_API_KEY`, `IVY_AI_MODEL` (mantendo
-  `IVY_LEMONADE_URL`/`IVY_LEMONADE_MODEL` como fallback legado). Integrada ao
-  Walker/Elephant em `walker/config.toml` e `elephant/menus/ai.lua` — acionada via
-  **Ask Pamela**, `@pamela <pedido>` ou `$ <pedido>`. Inclui skills nativas
-  dos apps do Ivy (`IVY_SKILLS`) e aceita skills extras em
-  `~/.config/ivy/skills/*.md`.
+- **Pi (assistente de IA do Ivy, substitui a Pamela)** (`scripts/ivy-pi.py`,
+  instalado em `~/.local/bin/ivy-pi`; `ivy-ai`/`pamela`/`pam` são shim/aliases):
+  agente Arch Linux via **Pi CLI** (https://pi.dev/) com modelos da
+  **freeai.com** (`auto/coding:free`) em `~/.pi/agent/models.json` (apiKey via
+  `!command` que lê `~/.config/ivy/ai.json`, `chmod 600`, fora do git; nunca
+  versionar chaves), ferramentas do **arch-mcp**
+  (https://github.com/nihalxkumar/arch-mcp, `uvx --with 'mcp<2' arch-ops-server`
+  em `~/.pi/agent/mcp.json` — o pin é necessário, o SDK 2.x quebra o servidor) e
+  skill `ivy-arch-agent` (`pi/skills/` no repo → `~/.pi/agent/skills/`).
+  `ivy-pi --setup` gera todos os configs (Pi CLI e Pi Roam); `--check` valida
+  `pi`/`uvx`/arch-mcp (22 tools)/`pi-roam`. **Pi Roam** (https://pi.dev/roam,
+  alpha, `pi-roam` em `http://localhost:8799`, UI web estilo messenger) abre via
+  **Open Pi Roam** no Spotlight (`ivy-pi --roam`): sobe o servidor, abre o
+  browser e copia o prompt p/ clipboard (Roam não tem flag p/ injetar prompt
+  em sessão). Integrada ao Walker/Elephant em `walker/config.toml` e
+  `elephant/menus/ai.lua` — acionada via **Ask Pi**, `@pi <pedido>` ou
+  `$ <pedido>` (ex.: `$ Instalar o gimp`); `@pamela` continua funcionando.
+  Overrides por env: `IVY_AI_URL`, `IVY_AI_API_KEY`, `IVY_AI_MODEL` (legados),
+  `FREEAI_API_KEY`.
 - **Skills do workspace (`.agents/skills/`)**: `.agents/skills/ivy-apps/SKILL.md`
   (build/instalação dos apps C/GTK3/layer-shell em `tools/`, scripts e
-  `ivy ctl`) e `.agents/skills/pamela/SKILL.md` (configuração, skills e testes
-  da Pamela).
+  `ivy ctl`) e `.agents/skills/ivy-pi/SKILL.md` (configuração, skills e testes
+  do Pi; `.agents/skills/pamela/SKILL.md` ficou como ponteiro deprecated).
 
 ### Como foi testado (reproduzir se precisar)
 
@@ -106,7 +115,8 @@ autohide esconde/reaparece, Mission Control por sinal, saída limpa por SIGTERM.
 | `src/drawing.rs` / `src/cursor.rs` | cursor do sistema (xcursor/fallback) |
 | `src/udev.rs` | backend TTY (DRM/KMS, GBM, dmabuf, libseat, VT switch) — adaptado do Anvil |
 | `src/winit.rs` | backend winit (dev aninhado) |
-| `scripts/ivy-ai.py` | **Pamela**, assistente de IA do Ivy (instalado em `~/.local/bin/ivy-ai`; config em `~/.config/ivy/ai.json`) |
+| `scripts/ivy-pi.py` | **Pi**, agente Arch do Ivy (Pi CLI + FreeAI + arch-mcp + Pi Roam; instalado em `~/.local/bin/ivy-pi`; `scripts/ivy-ai.py` é shim deprecated; credencial em `~/.config/ivy/ai.json`) |
+| `pi/` | Templates instalados por `ivy-pi --setup`: `AGENTS.md` global do Pi + skill `ivy-arch-agent` (gestão Arch via MCP) |
 | `branding/` | identidade visual oficial (`ivy-os-brand-sheet.jpg`, `BRAND.md`: `#1B5E34`, `#D35400`, `#D3D8DC`, `#1E232A`) |
 
 ## Modelo de dados do WM (não quebrar)

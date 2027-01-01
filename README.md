@@ -13,8 +13,10 @@ the app *is* the desktop.
 The visual shell combines **Waybar** (top menu bar with macOS-style autohide),
 **Spotlight** (Walker + Elephant / fuzzel), native GTK3/layer-shell
 companion apps (including **Settings**), the official wallpaper (`branding/`),
-and **Pamela** (Ivy's local AI command assistant — also the name of the robin
-mascot).
+and **Pi** (Ivy's Arch Linux agent assistant, powered by the
+[Pi coding agent](https://pi.dev/) + [Pi Roam](https://pi.dev/roam) +
+[arch-mcp](https://github.com/nihalxkumar/arch-mcp) on FreeAI models;
+"Pamela" survives only as the robin mascot name and `pamela`/`pam` aliases).
 
 ---
 
@@ -22,7 +24,7 @@ mascot).
 
 See the [**System Screenshots Gallery**](docs/screenshots.md) for previews of
 the Plymouth boot splash, `ivy-greeter` login screen, desktop & top menu bar,
-Ivy menu, Spotlight with Pamela AI, App Launcher, Mission Board, and Ivy
+Ivy menu, Spotlight with Pi AI, App Launcher, Mission Board, and Ivy
 Settings.
 
 ---
@@ -191,7 +193,7 @@ Settings panes (9 sections):
 | **Keyboard** | XKB layout/variant, options (Caps→Ctrl, Alt/Super swap), repeat rate and delay |
 | **Trackpad** | Tap-to-click, natural scrolling, clickfinger, middle-click emulation, disable-while-typing, pointer speed |
 | **Apps & Startup** | Default terminal/launcher/control center, autostart list, and desktop app visibility |
-| **Pamela AI** | OpenAI-compatible base URL, API key (`~/.config/ivy/ai.json`, mode `0600`), model, skills, and dry-run |
+| **Pi AI** | FreeAI base URL, API key (`~/.config/ivy/ai.json`, mode `0600`), model, skills, and Pi dry-run (`ivy-pi --setup/--check`) |
 | **General** | About/system info (kernel, CPU, RAM), reload Waybar/config, quit, restart, and shutdown |
 
 ### All Companion Apps & Scripts
@@ -209,13 +211,33 @@ Settings panes (9 sections):
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
 | `scripts/ivy-setup-boot.sh` | `make install-boot` | Optional installer/uninstaller for silent boot, Plymouth `ivy` splash, and `greetd` on TTY1 |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
-| `scripts/ivy-ai.py` | `ivy-ai` (aliases `pamela`, `pam`) | **Pamela**, local AI command assistant configured via `~/.config/ivy/ai.json` |
+| `scripts/ivy-pi.py` | `ivy-pi` (aliases `ivy-ai` shim, `pamela`, `pam`) | **Pi**, Arch Linux agent: Pi CLI + FreeAI models (`~/.pi/agent/models.json`) + `arch-linux` MCP (`uvx arch-ops-server`) + Pi Roam web UI |
+| `pi/AGENTS.md`, `pi/skills/ivy-arch-agent/SKILL.md` | `~/.pi/agent/AGENTS.md`, `~/.pi/agent/skills/ivy-arch-agent/` (via `ivy-pi --setup`) | Pi global instructions and the Arch-management skill (Wiki/AUR research, secure install, safe updates) |
 
-Reference configs for **Walker + Elephant + Pamela** live in
+Reference configs for **Walker + Elephant + Pi** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
-press `Enter` on **Ask Pamela** or type `@pamela <request>` / `$ <request>` to
-stream reasoning (`thinking`) live with `Ctrl+C` abort and explicit `[y/N]`
-confirmation before running any suggested command.
+press `Enter` on **Ask Pi** or type `@pi <request>` / `$ <request>`
+(e.g. `$ Instalar o gimp`) to open Pi in a terminal with the prompt
+pre-filled; Pi then drives the `arch-linux` MCP tools itself. **Open Pi Roam**
+starts the local Roam server (`pi-roam`, http://localhost:8799) and opens the
+messenger-style web UI (the prompt is copied to the clipboard to paste into
+the Roam session — Roam has no CLI prompt-injection flag). One-time setup:
+
+```sh
+# Pi CLI (Node >= 22.19) + uv for arch-mcp + optional Pi Roam (alpha, web UI)
+curl -fsSL https://pi.dev/install.sh | sh
+sudo pacman -S uv
+curl -fsSL https://pi.dev/roam/install.sh | sh   # optional
+make install-user   # installs ivy-pi + pi/ assets
+ivy-pi --setup      # writes ~/.pi/agent/{models.json,mcp.json,settings.json,AGENTS.md,skills/}
+ivy-pi --check      # verifies pi / uvx / arch-mcp (22 tools) / Pi Roam
+```
+
+Models come from [freeai.com](https://www.freeai.com/) (OpenAI-compatible,
+default `auto/coding:free`); the API key stays in `~/.config/ivy/ai.json`
+(Settings → Pi AI) and `models.json` only references it via a `!command`
+lookup — never commit secrets. The old `scripts/ivy-ai.py` is now a shim
+forwarding to `ivy-pi`.
 
 ---
 

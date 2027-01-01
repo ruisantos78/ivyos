@@ -4,8 +4,8 @@ click_to_close = true
 single_click_activation = true
 
 [placeholders]
-"default" = { input = "Search apps... (@pamela <prompt> or $ <prompt>)", list = "No Results" }
-"menus:ai" = { input = "Ask Pamela...", list = "Press Enter" }
+"default" = { input = "Search apps... (@pi <prompt> or $ <prompt>)", list = "No Results" }
+"menus:ai" = { input = "Ask Pi...", list = "Press Enter" }
 
 [providers]
 # Current Walker aggregates all Elephant menus under the single
@@ -23,6 +23,10 @@ empty = [
 
 [providers.argument_delimiter]
 "menus:ai" = " "
+
+[[providers.prefixes]]
+prefix = "@pi "
+provider = "menus:ai"
 
 [[providers.prefixes]]
 prefix = "@pamela "
@@ -46,5 +50,6 @@ provider = "calc"
 
 [providers.actions]
 "menus:ai" = [
-  { action = "ask", label = "ask Pamela", default = true, bind = "Return", after = "Close" },
+  { action = "ask", label = "ask Pi", default = true, bind = "Return", after = "Close" },
+  { action = "roam", label = "open Pi Roam (web)", after = "Close" },
 ]

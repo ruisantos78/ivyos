@@ -9,7 +9,7 @@
 #   1. pacman -Syu --needed <build, compositor, companion apps, Spotlight deps,
 #      screenshot, shell, audio, network packages>
 #   2. AUR (yay/paru): elephant, elephant-menus, elephant-desktopapplications,
-#      walker-bin (fallback: walker) for Spotlight + Pamela AI
+#      walker-bin (fallback: walker) for Spotlight + Pi AI
 #   3. usermod -aG video,input,seat,audio "$USER"
 #   4. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber

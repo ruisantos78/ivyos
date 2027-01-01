@@ -2602,6 +2602,8 @@ static void load_pamela_config(SettingsApp *app) {
                 url = json_object_get_string_member(obj, "base_url");
             else if (json_object_has_member(obj, "baseURL"))
                 url = json_object_get_string_member(obj, "baseURL");
+            else if (json_object_has_member(obj, "url"))
+                url = json_object_get_string_member(obj, "url");
             if (json_object_has_member(obj, "api_key"))
                 key = json_object_get_string_member(obj, "api_key");
             else if (json_object_has_member(obj, "apiKey"))
@@ -2646,7 +2648,7 @@ static void on_pamela_save(GtkButton *btn, gpointer user_data) {
     /* Strict 0600 permissions before rename so API keys are never world-readable. */
     gboolean ok = write_file_atomic(path, data, len, 0600, &err);
     if (ok) {
-        show_toast(app, "Pamela Saved (chmod 600)", "ok");
+        show_toast(app, "Pi AI Saved (chmod 600)", "ok");
     } else {
         show_toast(app, err ? err->message : "Failed to save ai.json", "err");
         if (err) g_error_free(err);
@@ -2692,7 +2694,7 @@ static void on_ai_test_done(GObject *source, GAsyncResult *res, gpointer user_da
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
     gtk_text_buffer_set_text(buf, display->str, -1);
     gtk_widget_set_sensitive(app->btn_ai_test, TRUE);
-    gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pamela (--dry-run)");
+    gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pi (--dry-run)");
 
     g_string_free(display, TRUE);
     g_free(out);
@@ -2705,10 +2707,10 @@ static void on_pamela_test(GtkButton *btn, gpointer user_data) {
     gtk_widget_set_sensitive(app->btn_ai_test, FALSE);
     gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Testing...");
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
-    gtk_text_buffer_set_text(buf, "Running ivy-ai --dry-run \"toggle mission control\"...", -1);
+    gtk_text_buffer_set_text(buf, "Running ivy-pi --dry-run \"toggle mission control\"...", -1);
 
-    char *local_bin = g_build_filename(g_get_home_dir(), ".local", "bin", "ivy-ai", NULL);
-    const char *bin = (access(local_bin, X_OK) == 0) ? local_bin : "ivy-ai";
+    char *local_bin = g_build_filename(g_get_home_dir(), ".local", "bin", "ivy-pi", NULL);
+    const char *bin = (access(local_bin, X_OK) == 0) ? local_bin : "ivy-pi";
     GError *err = NULL;
     GSubprocess *proc = g_subprocess_new(
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
@@ -2716,10 +2718,10 @@ static void on_pamela_test(GtkButton *btn, gpointer user_data) {
     g_free(local_bin);
 
     if (!proc) {
-        gtk_text_buffer_set_text(buf, err ? err->message : "Failed to run ivy-ai", -1);
+        gtk_text_buffer_set_text(buf, err ? err->message : "Failed to run ivy-pi", -1);
         if (err) g_error_free(err);
         gtk_widget_set_sensitive(app->btn_ai_test, TRUE);
-        gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pamela (--dry-run)");
+        gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pi (--dry-run)");
         return;
     }
     g_subprocess_communicate_utf8_async(proc, NULL, NULL, on_ai_test_done, app);
@@ -2943,7 +2945,7 @@ static GtkWidget *build_pamela_page(SettingsApp *app) {
     add_card_row(api_card, "Save", "Write ~/.config/ivy/ai.json securely", btn_save, NULL);
 
     GtkWidget *test_card = add_group(page, "Diagnostics", NULL);
-    app->btn_ai_test = make_styled_btn("Test Pamela (--dry-run)", "ivy-btn");
+    app->btn_ai_test = make_styled_btn("Test Pi (--dry-run)", "ivy-btn");
     g_signal_connect(app->btn_ai_test, "clicked", G_CALLBACK(on_pamela_test), app);
     add_card_row(test_card, "Dry Run", "Test response without running commands", app->btn_ai_test, NULL);
 
@@ -2959,12 +2961,12 @@ static GtkWidget *build_pamela_page(SettingsApp *app) {
     gtk_style_context_add_class(gtk_widget_get_style_context(app->ai_test_text), "mono-out");
     gtk_widget_set_size_request(app->ai_test_text, -1, 88);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text)),
-                             "Click \"Test Pamela (--dry-run)\" to verify endpoint connectivity.", -1);
+                             "Click \"Test Pi (--dry-run)\" to verify the FreeAI provider, arch-mcp, and Pi setup.", -1);
     gtk_box_pack_start(GTK_BOX(twrap), app->ai_test_text, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(test_card), twrap, FALSE, FALSE, 0);
 
     GtkWidget *sk_card = add_group(page, "Custom Skills",
-                                   "Markdown files in ~/.config/ivy/skills/*.md are appended to Pamela's system prompt.");
+                                   "Markdown files in ~/.config/ivy/skills/*.md are read by Pi as extra instructions; the built-in Arch skill is ~/.pi/agent/skills/ivy-arch-agent/.");
     app->skills_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_pack_start(GTK_BOX(sk_card), app->skills_box, FALSE, FALSE, 0);
 
@@ -3508,8 +3510,8 @@ static GtkWidget *build_main_ui(SettingsApp *app) {
     add_sidebar_section(app, "apps-startup", "Apps & Startup",
                         "terminal foot launcher spotlight launchpad autostart login companion hide hidden visibility applications list",
                         "applications-other-symbolic", "#D35400", build_apps_startup_page(app));
-    add_sidebar_section(app, "pamela", "Pamela AI",
-                        "ai assistant api key model url freeai skills dry run",
+    add_sidebar_section(app, "pamela", "Pi AI",
+                        "ai assistant pi coding agent arch mcp roam api key model url freeai skills dry run",
                         "system-search-symbolic", "#8E44AD", build_pamela_page(app));
     add_sidebar_section(app, "general", "General",
                         "about system info kernel cpu ram reload waybar quit restart shutdown",
