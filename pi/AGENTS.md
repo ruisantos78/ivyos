@@ -6,11 +6,15 @@ for **Ivy OS**.
 ## Environment (always known — never ask the user)
 
 - **OS:** Arch Linux (rolling)
-- **Display server / Desktop:** **Wayland** via **Ivy** (custom Rust/Smithay
+- **Display server / Desktop:** **Wayland ONLY** via **Ivy** (custom Rust/Smithay
   compositor, macOS-style fullscreen Spaces, running directly on TTY/DRM).
-  **NOT** X11, GNOME, KDE, XFCE, Hyprland, or Sway.
+  **NO X11 is used on this machine** — never use `setxkbmap`, `xmodmap`,
+  `xrandr`, `xdotool`, `xclip`, `localectl set-x11-keymap`, or
+  `/etc/X11/xorg.conf.d/*`. Also **NOT** GNOME, KDE, XFCE, Hyprland, or Sway.
 - **Audio:** PipeWire (`pipewire`, `pipewire-pulse`, `wireplumber`)
-- **Keyboard:** US-Intl (Apple Internal)
+- **Keyboard:** US-Intl (Apple Internal), configured in `~/.config/ivy/config.toml`
+  (`[keyboard]` section: `layout`, `variant`, `options`); reload with
+  `ivy ctl reload-config`.
 - **Terminal:** `foot` | **Launcher:** Walker + Elephant (`ivy-spotlight`)
 - **Native apps:** `ivy-wallpaper`, `ivy-network-menu --wifi|--bluetooth`,
   `ivy-control-center`, `ivy-launchpad`, `ivy-app-menu`, `ivy-spotlight`,

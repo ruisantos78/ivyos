@@ -25,6 +25,9 @@ static const char *ASK_CSS =
     "  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); }"
     ".ask-title { color: #ececf1; font-size: 15px; font-weight: bold; }"
     ".ask-prompt { color: #b5b5c0; font-size: 12px; }"
+    ".ask-cmd { background: rgba(0, 0, 0, 0.42); color: #7ee2a0;"
+    "  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px;"
+    "  padding: 8px 12px; font-family: monospace; font-size: 12px; }"
     ".ask-entry { background: rgba(255, 255, 255, 0.08);"
     "  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 10px;"
     "  color: #ececf1; padding: 8px 12px; font-size: 13px; caret-color: #ececf1; }"
@@ -149,6 +152,18 @@ int main(int argc, char **argv) {
     gtk_label_set_xalign(GTK_LABEL(prompt), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(prompt), "ask-prompt");
     gtk_box_pack_start(GTK_BOX(panel), prompt, FALSE, FALSE, 0);
+
+    const char *ask_cmd = g_getenv("IVY_ASKPASS_CMD");
+    if (ask_cmd && *ask_cmd) {
+        GtkWidget *cmd_lbl = gtk_label_new(ask_cmd);
+        gtk_label_set_line_wrap(GTK_LABEL(cmd_lbl), TRUE);
+        gtk_label_set_line_wrap_mode(GTK_LABEL(cmd_lbl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(cmd_lbl), 52);
+        gtk_label_set_selectable(GTK_LABEL(cmd_lbl), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(cmd_lbl), 0.0);
+        gtk_style_context_add_class(gtk_widget_get_style_context(cmd_lbl), "ask-cmd");
+        gtk_box_pack_start(GTK_BOX(panel), cmd_lbl, FALSE, FALSE, 0);
+    }
 
     app.entry = gtk_entry_new();
     gtk_entry_set_visibility(GTK_ENTRY(app.entry), FALSE);

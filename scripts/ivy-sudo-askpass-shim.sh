@@ -9,6 +9,8 @@ if [ -t 0 ] || [ -z "${SUDO_ASKPASS:-}" ]; then
     exec "$REAL_SUDO" "$@"
 fi
 
+export IVY_ASKPASS_CMD="sudo $*"
+
 for arg in "$@"; do
     case "$arg" in
         --) break ;;
