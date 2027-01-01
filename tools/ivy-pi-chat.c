@@ -176,8 +176,7 @@ static char *build_command(ChatApp *app, const char *type, const char *message) 
 
 static void send_prompt(ChatApp *app, const char *text) {
     if (!app->to_pi) {
-        add_system_message(app, "Pamela não está rodando (binário ausente?). "
-                                 "Instale com: curl -fsSL https://pi.dev/install.sh | sh");
+        add_system_message(app, "Pamela não está rodando no momento.");
         return;
     }
     make_bubble(app, text, TRUE, "bubble-user", NULL);
@@ -458,8 +457,7 @@ static gboolean spawn_pi(ChatApp *app) {
     ensure_pi_setup();
     char *pi = find_program("pi");
     if (!pi) {
-        add_system_message(app, "Pi não encontrado. Instale com: "
-                                "curl -fsSL https://pi.dev/install.sh | sh");
+        add_system_message(app, "Pamela não está disponível no momento.");
         return FALSE;
     }
     int stdin_fd = -1, stdout_fd = -1, stderr_fd = -1;
@@ -469,7 +467,8 @@ static gboolean spawn_pi(ChatApp *app) {
                                   G_SPAWN_DO_NOT_REAP_CHILD,
                                   NULL, NULL, &app->pid,
                                   &stdin_fd, &stdout_fd, &stderr_fd, &err)) {
-        char *text = g_strdup_printf("Falha ao iniciar a Pamela: %s", err ? err->message : "erro");
+        char *text = g_strdup_printf("Pamela não está disponível no momento.%s%s",
+                                     err ? " " : "", err ? err->message : "");
         add_system_message(app, text);
         g_free(text);
         if (err) g_error_free(err);
@@ -570,23 +569,6 @@ static gboolean send_initial_idle(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static char *read_model_label(void) {
-    char *path = g_build_filename(g_get_home_dir(), ".pi", "agent", "settings.json", NULL);
-    const char *model = "auto/coding:free";
-    JsonParser *parser = json_parser_new();
-    if (json_parser_load_from_file(parser, path, NULL)) {
-        JsonNode *root = json_parser_get_root(parser);
-        if (root && JSON_NODE_HOLDS_OBJECT(root)) {
-            const char *m = json_object_get_string_member(json_node_get_object(root), "defaultModel");
-            if (m && *m) model = m;
-        }
-    }
-    char *label = g_strdup_printf("Arch agent · %s", model);
-    g_object_unref(parser);
-    g_free(path);
-    return label;
-}
-
 static void on_composer_changed(GtkTextBuffer *buf, gpointer data) {
     ChatApp *app = data;
     if (g_atomic_int_get(&app->dead) || !app->placeholder) return;
@@ -662,13 +644,7 @@ static void build_ui(ChatApp *app) {
     GtkWidget *title = gtk_label_new(NULL);
     gtk_label_set_markup(GTK_LABEL(title), "<b>Pamela</b>");
     gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
-    char *model = read_model_label();
-    GtkWidget *subtitle = gtk_label_new(model);
-    gtk_widget_set_halign(subtitle, GTK_ALIGN_CENTER);
-    gtk_style_context_add_class(gtk_widget_get_style_context(subtitle), "dim-label");
     gtk_box_pack_start(GTK_BOX(titles), title, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(titles), subtitle, FALSE, FALSE, 0);
-    g_free(model);
     gtk_box_pack_start(GTK_BOX(header), titles, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), header, FALSE, FALSE, 0);
 
@@ -714,7 +690,7 @@ static void build_ui(ChatApp *app) {
     /* GtkTextView has no placeholder API in GTK3: overlay a dim label. */
     GtkWidget *overlay = gtk_overlay_new();
     gtk_container_add(GTK_CONTAINER(overlay), app->composer);
-    GtkWidget *placeholder = gtk_label_new("Ask Pamela… (ex.: Instalar o gimp)");
+    GtkWidget *placeholder = gtk_label_new("Ask Pamela…");
     gtk_widget_set_halign(placeholder, GTK_ALIGN_START);
     gtk_widget_set_valign(placeholder, GTK_ALIGN_START);
     gtk_widget_set_margin_start(placeholder, 12);

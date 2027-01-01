@@ -82,18 +82,20 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   layer-shell Overlay + tema dark do Spotlight — popup sobre a tela atual,
   não Space, sem botões de janela; Esc fecha; `--window` abre como app
   normal em Space próprio p/ conversas longas), com o Pi só como engine via
-  `pi --mode rpc` (bolhas + tool cards). **Ask Pi** / `ivy-pi --chat` abre o
-  chat já com o prompt enviado. **Pi Roam** (https://pi.dev/roam, alpha,
-  `pi-roam` :8799) virou secundário: **Open Pi Roam** / `ivy-pi --roam` abre
-  a UI web (`chrome --app` + sign-in via owner link de `pi-roam login --link`,
-  nunca logar o token; prompt via CDP ou clipboard — Roam não tem param de
-  prompt na URL). **Ask Pi (terminal)** (`ivy-pi --terminal`) é o fallback
-  TUI. **Tray**: botão `π` verde na Waybar (`custom/pi`, click = chat,
-  botão direito = Roam) — a evolução “Siri do Ivy” da antiga Pamela; tray
-  SNI de verdade (daemon appindicator) é o próximo passo. Integrada ao
-  Walker/Elephant em `walker/config.toml` e `elephant/menus/ai.lua` — acionada
-  via **Ask Pi**, `@pi <pedido>` ou `$ <pedido>` (ex.: `$ Instalar o gimp`);
-  `@pamela` continua funcionando. Cuidado no Lua: função global `Terminal`
+  `pi --mode rpc` (bolhas + tool cards). **Ask Pamela** / `ivy-pi --chat`
+  abre o chat já com o prompt enviado; no Spotlight fica **só** essa entrada
+  (sem subtextos/exemplos/modelo visíveis ao usuário final — o chat também é
+  só “Pamela” + composer “Ask Pamela…”, e aparece como app normal via
+  `resources/pamela.desktop`). **Pi Roam** (https://pi.dev/roam, alpha,
+  `pi-roam` :8799) e o TUI (`ivy-pi --terminal`) ficaram só por CLI
+  (`--roam` abre a UI web com sign-in via owner link de
+  `pi-roam login --link`, nunca logar o token). **Tray**: botão `π` verde
+  na Waybar (`custom/pi`, click = popup, botão direito = janela normal) —
+  a evolução “Siri do Ivy” da antiga Pamela; tray SNI de verdade (daemon
+  appindicator) é o próximo passo. Integrada ao Walker/Elephant em
+  `walker/config.toml` e `elephant/menus/ai.lua` — acionada via
+  **Ask Pamela**, `@pamela <pedido>` ou `$ <pedido>`. Cuidado no Lua: função
+  global `Terminal`
   colide com o campo bool do Elephant e derruba o daemon — usar `AskTerminal`.
   Overrides por env: `IVY_AI_URL`, `IVY_AI_API_KEY`, `IVY_AI_MODEL` (legados),
   `FREEAI_API_KEY`.

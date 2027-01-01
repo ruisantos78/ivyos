@@ -96,6 +96,11 @@ install-user: apps
 		install -Dm644 resources/ivy-settings.desktop "$(LOCAL_APPS)/ivy-settings.desktop"; \
 		update-desktop-database "$(LOCAL_APPS)" 2>/dev/null || true; \
 	fi
+	@if [ -f resources/pamela.desktop ]; then \
+		echo "install -Dm644 resources/pamela.desktop $(LOCAL_APPS)/pamela.desktop"; \
+		install -Dm644 resources/pamela.desktop "$(LOCAL_APPS)/pamela.desktop"; \
+		update-desktop-database "$(LOCAL_APPS)" 2>/dev/null || true; \
+	fi
 
 update: install-user
 	$(SUDO) install -d $(OPT_DIR)

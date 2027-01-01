@@ -216,15 +216,16 @@ Settings panes (9 sections):
 
 Reference configs for **Walker + Elephant + Pi** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
-press `Enter` on **Ask Pi** or type `@pi <request>` / `$ <request>`
-(e.g. `$ Instalar o gimp`) to open the **Pamela chat popup** — a native dark
-messenger window (`tools/ivy-pi-chat.c`, GTK3 layer-shell Overlay over the
-current screen, like Spotlight; Esc or the red dot closes it) with Pi as
-the engine underneath (`pi --mode rpc`, FreeAI models, `arch-linux` MCP
-tools rendered as tool cards). The request is auto-sent; **Open Pi Roam**
-is the secondary entry (Pi Roam web UI, `ivy-pi --roam`) and **Ask Pi
-(terminal)** the Pi TUI fallback (`ivy-pi --terminal`). The green **π
-button in the top bar tray area** also opens the chat (right-click: Roam).
+press `Enter` on **Ask Pamela** or type `@pamela <request>` / `$ <request>`
+to open the **Pamela chat popup** — a native dark messenger window
+(`tools/ivy-pi-chat.c`, GTK3 layer-shell Overlay over the current screen,
+like Spotlight; Esc closes it) with Pi as the engine underneath
+(`pi --mode rpc`, FreeAI models, `arch-linux` MCP tools rendered as tool
+cards). The request is auto-sent. Spotlight shows only **Ask Pamela**;
+Pamela also appears as a normal app (`resources/pamela.desktop`). Pi Roam
+(`ivy-pi --roam`) and the Pi TUI (`ivy-pi --terminal`) remain CLI-only
+fallbacks. The green **π button in the top bar tray area** also opens the
+chat (right-click: chat as a normal app window).
 One-time setup:
 
 ```sh

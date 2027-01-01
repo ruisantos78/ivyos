@@ -18,7 +18,8 @@ launches the **Pi coding agent** with the full **arch-linux MCP** toolset.
 | `scripts/ivy-ai.py` | `~/.local/bin/ivy-ai` | Deprecated shim forwarding to `ivy-pi.py`/`ivy-pi` |
 | `pi/AGENTS.md` | `~/.pi/agent/AGENTS.md` (only if missing) | Pi global instructions (Arch-first, Ivy apps, confirm-before-destructive) |
 | `pi/skills/ivy-arch-agent/SKILL.md` | `~/.pi/agent/skills/ivy-arch-agent/SKILL.md` | Arch-management skill (research → secure install → safe update) |
-| `elephant/menus/ai.lua` | `~/.config/elephant/menus/ai.lua` | Elephant provider `menus:ai`: **Ask Pi** (Roam GUI) + **Open Pi Roam** + **Ask Pi (terminal)** (`@pi`, `@pamela`, `$`). Never name a Lua function `Terminal` — elephant reads a bool field of that name and panics; use `AskTerminal` |
+| `elephant/menus/ai.lua` | `~/.config/elephant/menus/ai.lua` | Elephant provider `menus:ai`: single clean entry **Ask Pamela** (`@pamela`, `$`; no subtexts/action hints for end users). Never name a Lua function `Terminal` — elephant reads a bool field of that name and panics; use `AskTerminal` |
+| `resources/pamela.desktop` | `~/.local/share/applications/pamela.desktop` | Pamela appears as a normal app (Launchpad/Spotlight app grid), Exec=`ivy-pi-chat` |
 | `walker/config.toml` | `~/.config/walker/config.toml` | Prefixes `@pi `/`@pamela `/`$`, actions `ask` (default) / `roam` |
 | *(not in git)* | `~/.config/ivy/ai.json` | FreeAI base URL + API key (chmod 600) + model; read by everything |
 | *(generated)* | `~/.pi/agent/models.json`, `~/.config/pi/server/default/models.json` | Pi/Roam `freeai` provider; `apiKey` is a `!command` reading `ai.json` (no secret duplicated) |
@@ -82,7 +83,7 @@ pi-roam status                                   # running, port 8799
 
 After changing elephant/walker files, restart the daemon to drop the cache:
 `pkill -x elephant; ivy-spotlight --daemon`, then verify with
-`elephant query "menus:ai;;10;false"` (expect "Ask Pi" + "Open Pi Roam").
+`elephant query "menus:ai;;10;false"` (expect the single "Ask Pamela" entry).
 
 ## Troubleshooting
 
