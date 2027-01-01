@@ -266,6 +266,16 @@ def run_setup(ai: dict | None = None, quiet: bool = False) -> list[str]:
     if write_text_if_missing(agents_dst, agents_default):
         written.append(agents_dst)
 
+    append_src = os.path.join(assets, "APPEND_SYSTEM.md") if assets else None
+    if append_src and os.path.isfile(append_src):
+        append_dst = os.path.join(PI_AGENT_DIR, "APPEND_SYSTEM.md")
+        os.makedirs(os.path.dirname(append_dst), exist_ok=True)
+        with open(append_src, "r", encoding="utf-8") as fh:
+            append_content = fh.read()
+        with open(append_dst, "w", encoding="utf-8") as fh:
+            fh.write(append_content)
+        written.append(append_dst)
+
     ext_src = os.path.join(assets, "extensions", "ivy-ask-user.ts") if assets else None
     if ext_src and os.path.isfile(ext_src):
         ext_dst = os.path.join(PI_AGENT_DIR, "extensions", "ivy-ask-user.ts")
@@ -286,6 +296,7 @@ def ensure_setup(ai: dict) -> None:
     needed = [
         os.path.join(PI_AGENT_DIR, "models.json"),
         os.path.join(PI_AGENT_DIR, "mcp.json"),
+        os.path.join(PI_AGENT_DIR, "APPEND_SYSTEM.md"),
         os.path.join(PI_AGENT_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
         os.path.join(PI_AGENT_DIR, "extensions", "ivy-ask-user.ts"),
     ]
