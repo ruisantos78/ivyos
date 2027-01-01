@@ -58,8 +58,11 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
 ## Setup & Verification
 
 ```sh
+# ./install (curl|bash) does all of this automatically: pacman gets
+# wl-clipboard + nodejs/npm/uv, then pi + pi-roam via npm into ~/.local,
+# then `ivy-pi --setup` after the configs (step 8; --skip-pi to opt out).
 curl -fsSL https://pi.dev/install.sh | sh        # or npm i -g --ignore-scripts @earendil-works/pi-coding-agent
-sudo pacman -S uv                                # uvx for arch-mcp
+sudo pacman -S uv wl-clipboard                   # uvx for arch-mcp; wl-copy for the Roam prompt
 curl -fsSL https://pi.dev/roam/install.sh | sh   # optional Pi Roam
 make install-user                                # ivy-pi + shim + aliases + pi/ assets + settings
 ivy-pi --setup                                   # writes Pi + Roam configs, prints --check
