@@ -400,7 +400,7 @@ def open_roam(prompt: str) -> int:
         print(f"Prompt ({where}): {prompt}")
         notify(
             "Pi Roam aberto",
-            f"Cole o pedido (Ctrl+V) no composer e envie: {prompt}",
+            f"Cole o pedido (Cmd+V) no composer e envie: {prompt}",
         )
     return 0
 
