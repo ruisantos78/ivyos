@@ -156,6 +156,8 @@ fn should_show_close_for_app(app_id: &str, deco: Option<ClientDecoration>) -> bo
                 | "kitty"
                 | "wezterm"
                 | "com.mitchellh.ghostty"
+                | "ivy-settings"
+                | "ivy-pi-chat"
         ),
     }
 }
@@ -1744,6 +1746,8 @@ mod tests {
         assert!(should_show_close_for_app("foot", Some(ClientDecoration::ServerSide)));
         assert!(should_show_close_for_app("dev.noctalia.luciole", Some(ClientDecoration::ServerSide)));
         assert!(should_show_close_for_app("foot", None));
+        assert!(should_show_close_for_app("ivy-settings", None));
+        assert!(should_show_close_for_app("ivy-pi-chat", None));
     }
 
     #[test]

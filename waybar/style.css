@@ -43,21 +43,6 @@ window#waybar {
   transition: background-color 120ms ease;
 }
 
-#custom-pi {
-  margin: 2px 2px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-family: "DejaVu Sans", "Adwaita Sans", sans-serif;
-  font-size: 15px;
-  font-weight: 700;
-  color: #7ee2a0;
-  transition: background-color 120ms ease;
-}
-
-#custom-pi:hover {
-  background-color: rgba(27, 94, 52, 0.55);
-}
-
 #clock {
   margin: 2px 2px;
   padding: 0 10px;

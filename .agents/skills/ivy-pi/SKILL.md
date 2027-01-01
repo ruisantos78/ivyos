@@ -36,8 +36,9 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
   elephant `Ask` → `ivy-pi --chat --hex …` → `ivy-pi-chat` (UI name:
   **Pamela**, no window buttons) pops up over the current screen (GTK3
   layer-shell Overlay, dark Spotlight theme, Esc closes) with the prompt
-  pre-sent. `--chat-window` / `ivy-pi-chat --window` opens it as a normal
-  app window for long conversations. Inside, Pi (RPC engine) uses the
+  pre-sent. **`Cmd+Esc`** summons the Pamela popup from anywhere.
+  `--chat-window` / `ivy-pi-chat --window` opens it as a normal app
+  window for long conversations. Inside, Pi (RPC engine) uses the
   `ivy-arch-agent` skill + arch-linux MCP tools, rendered as tool cards;
   the skill instructs it to confirm before destructive actions.
 - **Pi Roam (secondary)**: `ivy-pi --roam [prompt]` opens the Roam web UI
@@ -45,10 +46,6 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
   drive to `?app=pi.coding.app`, prompt typed+sent or clipboard fallback).
   Roam has no prompt URL param; its alpha UI/sign-in races make it the
   fallback, not the default. On Linux Roam is web-only (no desktop app).
-- **Tray**: Waybar `custom/pi` (green π in the tray area) opens the chat;
-  right-click opens Roam. A proper SNI tray daemon (libayatana-appindicator,
-  already in the installer packages) is the next step toward a persistent
-  "Siri of Ivy" presence — Pamela's evolution.
 - **arch-mcp pin**: plain `uvx arch-ops-server` currently crashes
   (`Server.list_resources` removed in mcp SDK 2.x). The generated config
   uses `uvx --with 'mcp<2' arch-ops-server`. Drop the pin when upstream

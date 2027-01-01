@@ -584,6 +584,7 @@ static void build_ui(ChatApp *app) {
     app->window = window;
     gtk_window_set_title(GTK_WINDOW(window), "Pamela");
     gtk_window_set_default_size(GTK_WINDOW(window), 760, 880);
+    gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
 
     if (app->popup_mode) {
         /* Popup over the current screen (like Spotlight), not a Space window:
@@ -777,6 +778,8 @@ static char *parse_prompt_argv(int argc, char **argv, gboolean *popup_mode) {
 }
 
 int main(int argc, char **argv) {
+    g_set_prgname("ivy-pi-chat");
+    g_set_application_name("Pamela");
     gtk_init(&argc, &argv);
 
     ChatApp *app = g_new0(ChatApp, 1);

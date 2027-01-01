@@ -89,10 +89,9 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   `resources/pamela.desktop`). **Pi Roam** (https://pi.dev/roam, alpha,
   `pi-roam` :8799) e o TUI (`ivy-pi --terminal`) ficaram só por CLI
   (`--roam` abre a UI web com sign-in via owner link de
-  `pi-roam login --link`, nunca logar o token). **Tray**: botão `π` verde
-  na Waybar (`custom/pi`, click = popup, botão direito = janela normal) —
-  a evolução “Siri do Ivy” da antiga Pamela; tray SNI de verdade (daemon
-  appindicator) é o próximo passo. Integrada ao Walker/Elephant em
+  `pi-roam login --link`, nunca logar o token). **Atalho**: **Cmd+Esc**
+  chama a Pamela de qualquer lugar (popup dark nativo sobre a tela atual,
+  sem poluição de tray). Integrada ao Walker/Elephant em
   `walker/config.toml` e `elephant/menus/ai.lua` — acionada via
   **Ask Pamela**, `@pamela <pedido>` ou `$ <pedido>`. Cuidado no Lua: função
   global `Terminal`

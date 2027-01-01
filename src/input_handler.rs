@@ -104,6 +104,10 @@ fn is_media_key(raw: u32) -> Option<KeyAction> {
     Some(action)
 }
 
+/// Cmd+Esc: abre o popup da Pamela (chat nativo, Pi como engine via RPC).
+const PAMELA_CHAT_CMD: &str =
+    "command -v ivy-pi-chat >/dev/null 2>&1 && ivy-pi-chat || $HOME/.local/bin/ivy-pi-chat";
+
 fn match_macos_edit_shortcut(
     modifiers: ModifiersState,
     keysym: Keysym,
@@ -212,6 +216,13 @@ fn process_keyboard_shortcut(
     let ctrl = modifiers.ctrl;
     let shift = modifiers.shift;
     let alt = modifiers.alt;
+
+    // Pamela (assistente): Cmd+Esc abre o popup de chat por cima da tela
+    // atual, como o Spotlight abre com Cmd+Space. As guardas !ctrl/!alt
+    // mantêm os quits Cmd+Opt+Esc / Cmd+Ctrl+Esc logo abaixo intactos.
+    if logo && !ctrl && !alt && keysym == Keysym::Escape {
+        return Some(KeyAction::Run(PAMELA_CHAT_CMD.into()));
+    }
 
     // Sair do compositor: Ctrl+Alt+Backspace (padrão anvil/sway) ou Cmd+Opt+Esc.
     if (ctrl && alt && keysym == Keysym::BackSpace) || (logo && alt && keysym == Keysym::Escape) {
@@ -387,6 +398,16 @@ impl<BackendData: Backend> IvyState<BackendData> {
                                 {
                                     suppressed_keys.push(keycode);
                                     return FilterResult::Intercept(KeyAction::LaunchLauncher);
+                                }
+                                if modifiers.logo
+                                    && !modifiers.ctrl
+                                    && !modifiers.alt
+                                    && keysym == Keysym::Escape
+                                {
+                                    suppressed_keys.push(keycode);
+                                    return FilterResult::Intercept(KeyAction::Run(
+                                        PAMELA_CHAT_CMD.into(),
+                                    ));
                                 }
                                 if macos_shortcuts {
                                     if let Some(act) =
@@ -1437,6 +1458,26 @@ mod tests {
         assert_eq!(
             process_keyboard_shortcut(cmd, Keysym::Right, Keycode::new(106 + 8), false, true),
             Some(KeyAction::SwitchSpace(1))
+        );
+    }
+
+    #[test]
+    fn cmd_escape_opens_pamela_chat() {
+        let cmd = mods(true, false, false, false);
+        assert_eq!(
+            process_keyboard_shortcut(cmd, Keysym::Escape, Keycode::new(1 + 8), false, true),
+            Some(KeyAction::Run(PAMELA_CHAT_CMD.into()))
+        );
+        // Cmd+Opt+Esc and Cmd+Ctrl+Esc stay Quit (checked before Pamela).
+        let cmd_alt = mods(true, false, false, true);
+        assert_eq!(
+            process_keyboard_shortcut(cmd_alt, Keysym::Escape, Keycode::new(1 + 8), false, true),
+            Some(KeyAction::Quit)
+        );
+        let cmd_ctrl = mods(true, true, false, false);
+        assert_eq!(
+            process_keyboard_shortcut(cmd_ctrl, Keysym::Escape, Keycode::new(1 + 8), false, true),
+            Some(KeyAction::Quit)
         );
     }
 

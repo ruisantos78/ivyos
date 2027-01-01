@@ -221,11 +221,11 @@ to open the **Pamela chat popup** — a native dark messenger window
 (`tools/ivy-pi-chat.c`, GTK3 layer-shell Overlay over the current screen,
 like Spotlight; Esc closes it) with Pi as the engine underneath
 (`pi --mode rpc`, FreeAI models, `arch-linux` MCP tools rendered as tool
-cards). The request is auto-sent. Spotlight shows only **Ask Pamela**;
-Pamela also appears as a normal app (`resources/pamela.desktop`). Pi Roam
+cards). The request is auto-sent. You can also summon Pamela from anywhere
+with **`Cmd+Esc`**. Spotlight shows only **Ask Pamela**; Pamela also
+appears as a normal app (`resources/pamela.desktop`). Pi Roam
 (`ivy-pi --roam`) and the Pi TUI (`ivy-pi --terminal`) remain CLI-only
-fallbacks. The green **π button in the top bar tray area** also opens the
-chat (right-click: chat as a normal app window).
+fallbacks.
 One-time setup:
 
 ```sh
@@ -254,6 +254,7 @@ forwarding to `ivy-pi`.
 | Move app to adjacent Space | `Cmd+Shift+←/→` | — |
 | Switch app in Space | `Cmd+Tab` / `Cmd+Shift+Tab` | — |
 | Spotlight (launcher) | `Cmd+Space` | — |
+| Pamela (assistant chat) | `Cmd+Esc` | — |
 | New terminal | `Cmd+Return` | — |
 | Close app | `Cmd+Q` | — |
 | Minimize (hide to Space stack) | `Cmd+M` | — |

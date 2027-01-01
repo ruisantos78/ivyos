@@ -3644,6 +3644,8 @@ int main(int argc, char **argv) {
     gtk_window_set_title(GTK_WINDOW(app.window), "Settings");
     gtk_window_set_icon_name(GTK_WINDOW(app.window), "ivy-settings");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1100, 720);
+    /* No client-side titlebar: Ivy shows the close button in the top system bar (like foot). */
+    gtk_window_set_decorated(GTK_WINDOW(app.window), FALSE);
     g_signal_connect(app.window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 
     app.root_stack = gtk_stack_new();

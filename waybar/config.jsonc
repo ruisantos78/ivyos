@@ -9,7 +9,7 @@
   "spacing": 4,
   "modules-left": ["custom/apple", "custom/app"],
   "modules-center": [],
-  "modules-right": ["custom/pi", "tray", "clock", "custom/control-center", "custom/close"],
+  "modules-right": ["tray", "clock", "custom/control-center", "custom/close"],
 
   "custom/apple": {
     "format": "☘︎",
@@ -33,14 +33,6 @@
     "on-click": "sh -c 'command -v ivy-app-menu >/dev/null 2>&1 && ivy-app-menu || $HOME/.local/bin/ivy-app-menu'"
   },
   "tray": { "spacing": 10 },
-  // Tray entry of Pamela, the Ivy assistant ("Siri of Ivy"): click opens
-  // the dark chat popup; right-click opens the chat as a normal app window.
-  "custom/pi": {
-    "format": "π",
-    "tooltip": "Pamela — assistente do Ivy (clique: popup · botão direito: janela de chat)",
-    "on-click": "sh -c 'command -v ivy-pi-chat >/dev/null 2>&1 && ivy-pi-chat || $HOME/.local/bin/ivy-pi-chat'",
-    "on-click-right": "sh -c 'command -v ivy-pi-chat >/dev/null 2>&1 && ivy-pi-chat --window || $HOME/.local/bin/ivy-pi-chat --window'"
-  },
   "custom/control-center": {
     "format": "☰",
     "tooltip": "Control Center",
