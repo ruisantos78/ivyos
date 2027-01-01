@@ -9,26 +9,31 @@ compatibility shim) with the Pi coding agent (https://pi.dev/):
 - System management: the Arch Linux MCP server
   (https://github.com/nihalxkumar/arch-mcp, run via `uvx arch-ops-server`)
   registered in ~/.pi/agent/mcp.json, plus the `ivy-arch-agent` Pi skill.
-- Messenger-style UI (default from Spotlight): Pi Roam
-  (https://pi.dev/roam), a local web server (`pi-roam`, port 8799) opened
-  as a graphical app window (`chrome --app=…`, no terminal). Roam has no
-  URL param to prefill a prompt (verified in its page code: only
-  app/view/from/state), so the Spotlight prompt is copied to the clipboard
-  to paste into the Roam composer. `--terminal` keeps the Pi TUI in foot
-  as a fallback.
+- Messenger-style UI (default from Spotlight): the native `ivy-pi-chat`
+  popup (tools/ivy-pi-chat.c, GTK3 layer-shell Overlay with the dark
+  Spotlight theme — a popup over the current screen, not a new Space).
+  Pi is only the engine: the chat spawns `pi --mode rpc` and renders
+  user/assistant bubbles + tool cards from its event stream. Pi Roam
+  (`--roam`, https://pi.dev/roam web UI) remains as a secondary entry,
+  and `--terminal` keeps the Pi TUI in foot as a fallback.
 
 Credentials stay in ~/.config/ivy/ai.json (mode 0600, written by
 ivy-settings); models.json only references them via a `!command` lookup,
 so no secret is ever duplicated or committed.
 """
 
+import base64
+import glob
 import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import time
+import urllib.request
 
 DEFAULT_BASE_URL = "https://www.freeai.com/api/v1"
 DEFAULT_MODEL = "auto/coding:free"
@@ -370,8 +375,204 @@ def launch_roam_gui(url: str) -> None:
             continue
 
 
+def _free_tcp_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def find_running_roam_cdp(profile_dir: str) -> int | None:
+    """Port of an already-open Roam app window using our dedicated profile.
+
+    Chrome's profile singleton means a second launch with the same
+    --user-data-dir just delegates the URL to the running instance and
+    exits without opening its own debugging port — so reuse that window.
+    """
+    for cmdline in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(cmdline, "rb") as fh:
+                cmd = fh.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        if profile_dir in cmd:
+            match = re.search(r"remote-debugging-port=(\d+)", cmd)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+class _CDP:
+    """Minimal Chrome DevTools client (stdlib websocket) for Roam automation."""
+
+    def __init__(self, ws_url: str):
+        match = re.match(r"ws://([^/:]+):(\d+)(/.*)", ws_url)
+        if not match:
+            raise ValueError("bad CDP websocket url")
+        self.sock = socket.create_connection((match.group(1), int(match.group(2))), timeout=30)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((
+            f"GET {match.group(3)} HTTP/1.1\r\nHost: {match.group(1)}:{match.group(2)}\r\n"
+            f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("CDP handshake closed")
+            buf += chunk
+        self._id = 0
+
+    def _send(self, text: str) -> None:
+        data = text.encode()
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        if len(data) < 126:
+            header.append(0x80 | len(data))
+        elif len(data) < 65536:
+            header.append(0x80 | 126); header += struct.pack(">H", len(data))
+        else:
+            header.append(0x80 | 127); header += struct.pack(">Q", len(data))
+        header += mask
+        self.sock.sendall(bytes(header) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _recv(self) -> str:
+        payload = b""
+        while True:
+            head = self.sock.recv(2)
+            if len(head) < 2:
+                raise RuntimeError("CDP socket closed")
+            fin, opcode, ln = head[0] & 0x80, head[0] & 0x0F, head[1] & 0x7F
+            if ln == 126:
+                ln = struct.unpack(">H", self.sock.recv(2))[0]
+            elif ln == 127:
+                ln = struct.unpack(">Q", self.sock.recv(8))[0]
+            if head[1] & 0x80:
+                self.sock.recv(4)
+            data = b""
+            while len(data) < ln:
+                chunk = self.sock.recv(min(65536, ln - len(data)))
+                if not chunk:
+                    raise RuntimeError("CDP socket closed mid-frame")
+                data += chunk
+            if opcode == 9:  # ping -> pong
+                mask = os.urandom(4)
+                self.sock.sendall(bytes([0x8A, 0x80 | len(data)]) + mask
+                                   + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+                continue
+            if opcode in (0, 1, 2):
+                payload += data
+                if fin:
+                    return payload.decode("utf-8", "replace")
+
+    def call(self, method: str, params: dict | None = None, timeout: float = 60):
+        self._id += 1
+        self._send(json.dumps({"id": self._id, "method": method, "params": params or {}}))
+        self.sock.settimeout(timeout)
+        while True:
+            msg = json.loads(self._recv())
+            if msg.get("id") == self._id:
+                return msg
+
+    def eval(self, expr: str):
+        res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+        result = res.get("result", {}).get("result", {})
+        return result.get("value")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _cdp_wait_ready(cdp: _CDP, seconds: int = 15) -> None:
+    for _ in range(seconds * 2):
+        time.sleep(0.5)
+        if cdp.eval("document.readyState") == "complete":
+            return
+
+
+def drive_roam_to_session(port: int, owner_url: str | None, base_url: str, prompt: str) -> bool:
+    """Sign in, open Coding app, focus composer, type+send prompt. Best-effort."""
+    ws_url = None
+    for _ in range(60):
+        time.sleep(0.5)
+        try:
+            targets = json.load(urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/json/list", timeout=3))
+            ws_url = next((t["webSocketDebuggerUrl"] for t in targets
+                           if t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
+        except Exception:
+            pass
+        if ws_url:
+            break
+    if not ws_url:
+        return False
+    cdp = _CDP(ws_url)
+    try:
+        cdp.call("Page.enable"); cdp.call("Runtime.enable")
+        try:
+            cdp.call("Page.bringToFront", timeout=10)
+        except Exception:
+            pass
+        # Chrome was launched with --app=<owner_url>, so the sign-in flow may
+        # already be running; re-navigating to the one-time link could abort
+        # it mid-POST. Only navigate when not already signing in / signed in.
+        current = cdp.eval("location.href") or ""
+        if owner_url and "sign-in/owner" not in current and "app=" not in current:
+            cdp.call("Page.navigate", {"url": owner_url})
+            _cdp_wait_ready(cdp)
+        if owner_url or "sign-in/owner" in current:
+            # Sign-in JS redirects to ?app=pi.home.app after load; wait for
+            # the app param instead of racing the redirect with a fixed sleep
+            # (navigating away early lands on the "Signed out" page).
+            for _ in range(40):
+                if "app=" in (cdp.eval("location.href") or ""):
+                    break
+                time.sleep(0.5)
+            time.sleep(1)
+        current = cdp.eval("location.href") or ""
+        if "pi.coding.app" not in current:
+            cdp.call("Page.navigate", {"url": base_url + "?app=pi.coding.app"})
+            _cdp_wait_ready(cdp); time.sleep(1.5)
+        # Wait for the Coding start-screen composer (contenteditable).
+        focus_expr = (
+            "(() => { const els=[...document.querySelectorAll('[contenteditable=true],textarea,[role=textbox]')];"
+            " const el = els.find(e => !e.readOnly && e.offsetParent !== null);"
+            " if (el) { el.focus(); return true; } return false; })()"
+        )
+        for _ in range(50):
+            if cdp.eval(focus_expr):
+                break
+            time.sleep(0.5)
+        else:
+            return False
+        if not prompt:
+            return True
+        time.sleep(0.3)
+        cdp.call("Input.insertText", {"text": prompt})
+        time.sleep(0.5)
+        typed = cdp.eval("document.activeElement && (document.activeElement.innerText || document.activeElement.value)") or ""
+        if prompt[:20] not in typed:
+            return False  # insert failed; caller falls back to clipboard + Cmd+V
+        for kind in ("keyDown", "keyUp"):
+            cdp.call("Input.dispatchKeyEvent", {
+                "type": kind, "key": "Enter", "code": "Enter",
+                "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13,
+            })
+        # Enter creates the session (/w/<pi>/<session>); creating it involves
+        # a chord sync round-trip, so poll instead of a fixed sleep.
+        for _ in range(24):
+            if "/w/" in (cdp.eval("location.href") or ""):
+                return True
+            time.sleep(0.5)
+        return False
+    finally:
+        cdp.close()
+
+
 def open_roam(prompt: str) -> int:
-    """Open the Pi Roam graphical messenger UI (web app window), prompt on the clipboard."""
+    """Open the Pi Roam graphical messenger UI and send the prompt into a new session."""
     pi_roam = find_binary("pi-roam")
     terminal = os.environ.get("IVY_TERMINAL", "foot").strip() or "foot"
     if not pi_roam:
@@ -390,18 +591,58 @@ def open_roam(prompt: str) -> int:
         return 1
 
     # Fresh owner link signs the browser in even on first run; Roam has no
-    # URL param to prefill a prompt, so the prompt goes to the clipboard.
-    url = capture_owner_link(pi_roam) or roam_url(pi_roam)
+    # URL param to prefill a prompt, so drive its Coding-app composer via CDP.
+    owner_url = capture_owner_link(pi_roam)
+    base_url = roam_url(pi_roam)
     copied = copy_prompt(prompt) if prompt else False
-    launch_roam_gui(url)
-    print(f"Pi Roam: {roam_url(pi_roam)}")
-    if prompt:
-        where = "clipboard" if copied else "~/.cache/ivy-pi/roam-prompt.txt (instale wl-clipboard p/ copiar)"
-        print(f"Prompt ({where}): {prompt}")
-        notify(
-            "Pi Roam aberto",
-            f"Cole o pedido (Cmd+V) no composer e envie: {prompt}",
+
+    chrome = None
+    for name in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser"):
+        chrome = find_binary(name)
+        if chrome:
+            break
+    cdp_enabled = (
+        chrome
+        and not os.environ.get("IVY_PI_BROWSER", "").strip()
+        and os.environ.get("IVY_PI_ROAM_CDP", "1") != "0"
+    )
+    sent = False
+    if cdp_enabled:
+        profile_dir = os.path.join(
+            os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+            "ivy-pi", "roam-profile",
         )
+        os.makedirs(profile_dir, exist_ok=True)
+        try:
+            running_port = find_running_roam_cdp(profile_dir)
+            if running_port:
+                sent = drive_roam_to_session(running_port, owner_url, base_url, prompt)
+            else:
+                port = _free_tcp_port()
+                subprocess.Popen(
+                    [chrome, f"--remote-debugging-port={port}", f"--user-data-dir={profile_dir}",
+                     "--no-first-run", "--no-default-browser-check",
+                     f"--app={owner_url or base_url}"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                )
+                sent = drive_roam_to_session(port, owner_url, base_url, prompt)
+        except Exception:
+            sent = False
+    if not cdp_enabled:
+        launch_roam_gui(owner_url or base_url)
+
+    print(f"Pi Roam: {base_url}?app=pi.coding.app")
+    if prompt:
+        if sent:
+            print(f"Prompt enviado na sessão do Pi Roam: {prompt}")
+            notify("Pi Roam", f"Pedido enviado: {prompt}")
+        else:
+            where = "clipboard" if copied else "~/.cache/ivy-pi/roam-prompt.txt (instale wl-clipboard p/ copiar)"
+            print(f"Prompt ({where}): {prompt}")
+            notify(
+                "Pi Roam aberto",
+                f"Cole o pedido (Cmd+V) no composer e envie: {prompt}",
+            )
     return 0
 
 
@@ -412,6 +653,31 @@ def pi_command(pi_bin: str, prompt: str, mode_print: bool) -> list[str]:
     if prompt:
         cmd.append(prompt)
     return cmd
+
+
+def find_chat_binary() -> str | None:
+    found = find_binary("ivy-pi-chat")
+    if found:
+        return found
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    repo_build = os.path.normpath(os.path.join(script_dir, "..", "target", "release", "ivy-pi-chat"))
+    return repo_build if os.path.isfile(repo_build) and os.access(repo_build, os.X_OK) else None
+
+
+def spawn_chat(prompt: str) -> bool:
+    """Launch the native graphical messenger (ivy-pi-chat.c) detached, Pi via RPC inside it."""
+    chat = find_chat_binary()
+    if not chat:
+        return False
+    argv = [chat] + ([prompt] if prompt else [])
+    try:
+        subprocess.Popen(
+            argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, cwd=os.path.expanduser("~"),
+        )
+        return True
+    except OSError:
+        return False
 
 
 def spawn_terminal(pi_bin: str, prompt: str) -> int:
@@ -467,7 +733,8 @@ def print_dry_run(ai: dict, prompt: str) -> int:
     if prompt:
         print(f"prompt: {prompt}")
         _pi = find_binary("pi") or "pi"
-        print(f"spotlight (default): Pi Roam graphical window, prompt to clipboard")
+        print(f"spotlight (default): ivy-pi-chat dark popup messenger (Pi RPC engine)")
+        print(f"chat: {find_chat_binary() or 'ivy-pi-chat (not found — make install-user)'}")
         print(f"terminal command (--terminal): foot -e {' '.join(pi_command(_pi, prompt, False))}")
         print(f"print command: {' '.join(pi_command(_pi, prompt, True))}")
         print(f"roam: {roam_url(find_binary('pi-roam')) if find_binary('pi-roam') else 'not installed'}")
@@ -505,7 +772,7 @@ def parse_args(argv: list[str]) -> dict:
     opts = {
         "dry_run": False, "in_terminal": False, "prompt_dmenu": False,
         "hex_mode": False, "setup": False, "roam": False, "print": False,
-        "check": False, "terminal": False, "parts": [],
+        "check": False, "terminal": False, "chat": False, "parts": [],
     }
     i = 0
     while i < len(argv):
@@ -526,6 +793,8 @@ def parse_args(argv: list[str]) -> dict:
             opts["check"] = True
         elif arg == "--terminal":
             opts["terminal"] = True
+        elif arg == "--chat":
+            opts["chat"] = True
         elif arg == "--hex":
             opts["hex_mode"] = True
             if i + 1 >= len(argv):
@@ -534,7 +803,7 @@ def parse_args(argv: list[str]) -> dict:
             opts["parts"].append(argv[i])
         elif arg in ("-h", "--help"):
             print(__doc__)
-            print("usage: ivy-pi [--setup|--check|--roam|--terminal|--print|-p] [--dry-run] [prompt...]")
+            print("usage: ivy-pi [--setup|--check|--chat|--roam|--terminal|--print|-p] [--dry-run] [prompt...]")
             raise SystemExit(0)
         else:
             opts["parts"].append(arg)
@@ -563,7 +832,7 @@ def main() -> int:
         return print_dry_run(ai, prompt)
 
     interactive_tty = sys.stdin.isatty() and sys.stdout.isatty()
-    if not prompt and not opts["in_terminal"]:
+    if not prompt and not opts["in_terminal"] and not opts["chat"]:
         if opts["prompt_dmenu"] or not interactive_tty:
             prompt = prompt_via_dmenu()
         else:
@@ -572,10 +841,19 @@ def main() -> int:
             except (EOFError, KeyboardInterrupt):
                 return 0
         prompt = clean_prompt(prompt)
-    if not prompt and not opts["roam"]:
+    if not prompt and not opts["roam"] and not opts["chat"]:
         return 0
 
     if opts["roam"]:
+        return open_roam(prompt)
+
+    # Default from Spotlight (detached): native graphical messenger
+    # (ivy-pi-chat, Pi as RPC engine). Falls back to the Roam web UI.
+    detached = not interactive_tty and not opts["in_terminal"] and not opts["print"]
+    if opts["chat"] or (detached and not opts["terminal"]):
+        ensure_setup(ai)
+        if spawn_chat(prompt):
+            return 0
         return open_roam(prompt)
 
     ensure_setup(ai)
@@ -603,7 +881,7 @@ def main() -> int:
         return 0
     if opts["terminal"]:
         return spawn_terminal(pi_bin, prompt)
-    # Spotlight / detached launch: graphical Pi Roam messenger window, no terminal.
+    # Unreachable for detached launches (handled above); safety net.
     return open_roam(prompt)
 
 

@@ -9,7 +9,7 @@
   "spacing": 4,
   "modules-left": ["custom/apple", "custom/app"],
   "modules-center": [],
-  "modules-right": ["tray", "clock", "custom/control-center", "custom/close"],
+  "modules-right": ["custom/pi", "tray", "clock", "custom/control-center", "custom/close"],
 
   "custom/apple": {
     "format": "☘︎",
@@ -33,6 +33,14 @@
     "on-click": "sh -c 'command -v ivy-app-menu >/dev/null 2>&1 && ivy-app-menu || $HOME/.local/bin/ivy-app-menu'"
   },
   "tray": { "spacing": 10 },
+  // Tray entry of the Pi assistant (the "Siri of Ivy"): click opens the
+  // graphical messenger chat; right-click opens the Pi Roam web UI.
+  "custom/pi": {
+    "format": "π",
+    "tooltip": "Pi — assistente do Ivy (clique: conversar · botão direito: Pi Roam)",
+    "on-click": "sh -c 'command -v ivy-pi-chat >/dev/null 2>&1 && ivy-pi-chat || $HOME/.local/bin/ivy-pi-chat'",
+    "on-click-right": "sh -c 'command -v ivy-pi >/dev/null 2>&1 && ivy-pi --roam || $HOME/.local/bin/ivy-pi --roam'"
+  },
   "custom/control-center": {
     "format": "☰",
     "tooltip": "Control Center",

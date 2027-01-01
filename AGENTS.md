@@ -77,14 +77,19 @@ da conversa sumir, este trecho + o `README.md` são a memória do projeto.
   em `~/.pi/agent/mcp.json` — o pin é necessário, o SDK 2.x quebra o servidor) e
   skill `ivy-arch-agent` (`pi/skills/` no repo → `~/.pi/agent/skills/`).
   `ivy-pi --setup` gera todos os configs (Pi CLI e Pi Roam); `--check` valida
-  `pi`/`uvx`/arch-mcp (22 tools)/`pi-roam`. **Pi Roam** (https://pi.dev/roam,
-  alpha, `pi-roam` em `http://localhost:8799`, UI gráfica estilo messenger como
-  na foto do site) é o **padrão do Spotlight, sem terminal**: **Ask Pi** /
-  `ivy-pi --roam` captura o owner link de `pi-roam login --link` (sign-in
-  automático, 10 min, nunca logar o token) e abre `chrome --app=<link>`
-  (fallback `xdg-open`); o prompt vai p/ clipboard (Roam não tem param de
-  prompt na URL — só `app`/`view`/`from`/`state`) + notify. **Ask Pi
-  (terminal)** (`ivy-pi --terminal`) fica como fallback TUI. Integrada ao
+  `pi`/`uvx`/arch-mcp (22 tools)/`pi-roam`. **Padrão do Spotlight (sem
+  terminal)**: popup nativo **`ivy-pi-chat`** (`tools/ivy-pi-chat.c`, GTK3
+  layer-shell Overlay + tema dark do Spotlight — popup sobre a tela atual,
+  não Space; Esc/ponto vermelho fecha), com o Pi só como engine via
+  `pi --mode rpc` (bolhas + tool cards). **Ask Pi** / `ivy-pi --chat` abre o
+  chat já com o prompt enviado. **Pi Roam** (https://pi.dev/roam, alpha,
+  `pi-roam` :8799) virou secundário: **Open Pi Roam** / `ivy-pi --roam` abre
+  a UI web (`chrome --app` + sign-in via owner link de `pi-roam login --link`,
+  nunca logar o token; prompt via CDP ou clipboard — Roam não tem param de
+  prompt na URL). **Ask Pi (terminal)** (`ivy-pi --terminal`) é o fallback
+  TUI. **Tray**: botão `π` verde na Waybar (`custom/pi`, click = chat,
+  botão direito = Roam) — a evolução “Siri do Ivy” da antiga Pamela; tray
+  SNI de verdade (daemon appindicator) é o próximo passo. Integrada ao
   Walker/Elephant em `walker/config.toml` e `elephant/menus/ai.lua` — acionada
   via **Ask Pi**, `@pi <pedido>` ou `$ <pedido>` (ex.: `$ Instalar o gimp`);
   `@pamela` continua funcionando. Cuidado no Lua: função global `Terminal`

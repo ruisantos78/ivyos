@@ -66,8 +66,10 @@ PACKAGES=(
   pipewire pipewire-pulse wireplumber
   networkmanager bluez bluez-utils python ttf-dejavu
   # Pi AI: Pi CLI (npm, needs Node >= 22.19) + uv/uvx for the arch-mcp server;
-  # pi-roam itself is installed from npm in step 2b (see install_pi_tools)
-  nodejs npm uv
+  # pi-roam itself is installed from npm in step 2b (see install_pi_tools).
+  # libayatana-appindicator enables a proper SNI tray icon for the Pi
+  # assistant daemon later (today the tray entry is the Waybar custom/pi button).
+  nodejs npm uv libayatana-appindicator
 )
 
 ELEPHANT_AUR_PACKAGES=(

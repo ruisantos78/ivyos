@@ -9,7 +9,7 @@ LOCAL_ICONS ?= $(HOME)/.local/share/icons/hicolor/scalable/apps
 SYS_ICONS   ?= /usr/share/icons/hicolor/scalable/apps
 OUT_DIR     := target/release
 
-COMPANION_BINS := ivy-app-menu ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-screenshot ivy-settings ivy-wallpaper
+COMPANION_BINS := ivy-app-menu ivy-control-center ivy-greeter ivy-launchpad ivy-network-menu ivy-pi-chat ivy-screenshot ivy-settings ivy-wallpaper
 
 .DEFAULT_GOAL := help
 .PHONY: all build build-ivy apps install-user install-boot update update-all upgrade clean help
@@ -48,6 +48,8 @@ apps:
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
 	$(CC) $(CFLAGS) tools/ivy-network-menu.c -o $(OUT_DIR)/ivy-network-menu \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0)
+	$(CC) $(CFLAGS) tools/ivy-pi-chat.c -o $(OUT_DIR)/ivy-pi-chat \
+		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0 gio-unix-2.0 json-glib-1.0)
 	$(CC) $(CFLAGS) tools/ivy-screenshot.c -o $(OUT_DIR)/ivy-screenshot \
 		$$(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0) -lm
 	@if [ -f tools/ivy-settings.c ]; then \

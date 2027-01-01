@@ -48,7 +48,7 @@ function GetEntries()
     return {
         {
             Text = "Ask Pi",
-            Subtext = "Opens Pi Roam (graphical messenger) — Arch agent with arch-mcp; or type @pi / $ <request>",
+            Subtext = "Opens the Pi chat popup (dark messenger, like Spotlight) — Arch agent with arch-mcp; or type @pi / $ <request>",
             Value = "ask",
             Icon = "system-search",
             Keywords = { "pi", "@pi", "pamela", "ia", "ai", "llm", "instalar", "install", "arch", "ask", "ajuda" },
@@ -103,7 +103,7 @@ end
 function Ask(value, args, query)
     -- Walker dispatches Return to the default action ("ask") regardless of
     -- the selected entry, so route the other entries here by their Value.
-    -- Ask Pi = graphical Pi Roam messenger window (no terminal).
+    -- Ask Pi = native graphical chat popup (ivy-pi-chat, dark like Spotlight).
     if value == "roam" then
         Roam(value, args, query)
         return
@@ -114,10 +114,10 @@ function Ask(value, args, query)
     end
     local q = entry_query(args, query)
     if q == "" then
-        launch_ivy_pi("--roam")
+        launch_ivy_pi("--chat")
         return
     end
-    launch_ivy_pi("--roam --hex " .. to_hex(q))
+    launch_ivy_pi("--chat --hex " .. to_hex(q))
 end
 
 function AskTerminal(value, args, query)

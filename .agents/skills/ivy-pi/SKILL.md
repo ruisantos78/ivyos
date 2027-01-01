@@ -12,7 +12,9 @@ launches the **Pi coding agent** with the full **arch-linux MCP** toolset.
 
 | Repo file | Installed copy | Role |
 | --- | --- | --- |
-| `scripts/ivy-pi.py` | `~/.local/bin/ivy-pi` (aliases: `ivy-ai` shim, `pamela`, `pam`) | Launcher: `--setup` (writes all Pi/Roam config), TUI/`--print`, `--roam`, `--dry-run`, `--check`, `--prompt-dmenu`, `--hex` |
+| `scripts/ivy-pi.py` | `~/.local/bin/ivy-pi` (aliases: `ivy-ai` shim, `pamela`, `pam`) | Launcher: `--setup` (writes all Pi/Roam config), `--chat` (default GUI), TUI/`--print`, `--roam`, `--dry-run`, `--check`, `--prompt-dmenu`, `--hex` |
+| `tools/ivy-pi-chat.c` | `~/.local/bin/ivy-pi-chat` / `/opt/ivy/ivy-pi-chat` | Native dark messenger popup (layer-shell Overlay): spawns `pi --mode rpc`, renders bubbles/tool cards, composer (Enter send, Esc close) |
+| `waybar/config.jsonc` + `style.css` | `~/.config/ivy/waybar/` | Tray button `custom/pi` (π): click = chat popup, right-click = Pi Roam |
 | `scripts/ivy-ai.py` | `~/.local/bin/ivy-ai` | Deprecated shim forwarding to `ivy-pi.py`/`ivy-pi` |
 | `pi/AGENTS.md` | `~/.pi/agent/AGENTS.md` (only if missing) | Pi global instructions (Arch-first, Ivy apps, confirm-before-destructive) |
 | `pi/skills/ivy-arch-agent/SKILL.md` | `~/.pi/agent/skills/ivy-arch-agent/SKILL.md` | Arch-management skill (research → secure install → safe update) |
@@ -29,21 +31,21 @@ via `uvx` (needs `uv`), models from https://www.freeai.com/.
 
 ## Key facts
 
-- **Spotlight flow (graphical, no terminal)**: `$ Instalar o gimp` →
-  elephant `Ask` → `ivy-pi --roam --hex …` → fresh owner link from
-  `pi-roam login --link` opened as `google-chrome --app=<link>`
-  (frameless messenger-style window, like pi.dev/roam screenshots;
-  `IVY_PI_BROWSER` overrides, `xdg-open` fallback). The prompt is copied
-  to the clipboard (`wl-copy`/`xclip`, else `~/.cache/ivy-pi/roam-prompt.txt`)
-  + notification — Roam's page code has **no prompt URL param** (only
-  `app`/`view`/`from`/`state`), so paste it in the composer and send.
-  **Ask Pi (terminal)** (`ivy-pi --terminal`) is the fallback TUI entry.
-  Inside Roam, Pi uses the `ivy-arch-agent` skill + arch-linux MCP tools;
+- **Spotlight flow (graphical popup, no terminal)**: `$ Instalar o gimp` →
+  elephant `Ask` → `ivy-pi --chat --hex …` → `ivy-pi-chat` pops up over the
+  current screen (GTK3 layer-shell Overlay, dark Spotlight theme, Esc/dot
+  closes) with the prompt pre-sent. Inside, Pi (RPC engine) uses the
+  `ivy-arch-agent` skill + arch-linux MCP tools, rendered as tool cards;
   the skill instructs it to confirm before destructive actions.
-- **Pi Roam**: `ivy-pi --roam [prompt]` (also the Spotlight default).
-  `pi-roam login --link` prints a one-time owner sign-in link (valid
-  10 min, starts the server if needed) — capture that URL, never log/commit
-  it. On Linux Roam is web-only (no desktop app).
+- **Pi Roam (secondary)**: `ivy-pi --roam [prompt]` opens the Roam web UI
+  (`chrome --app`, fresh `pi-roam login --link` owner sign-in via CDP
+  drive to `?app=pi.coding.app`, prompt typed+sent or clipboard fallback).
+  Roam has no prompt URL param; its alpha UI/sign-in races make it the
+  fallback, not the default. On Linux Roam is web-only (no desktop app).
+- **Tray**: Waybar `custom/pi` (green π in the tray area) opens the chat;
+  right-click opens Roam. A proper SNI tray daemon (libayatana-appindicator,
+  already in the installer packages) is the next step toward a persistent
+  "Siri of Ivy" presence — Pamela's evolution.
 - **arch-mcp pin**: plain `uvx arch-ops-server` currently crashes
   (`Server.list_resources` removed in mcp SDK 2.x). The generated config
   uses `uvx --with 'mcp<2' arch-ops-server`. Drop the pin when upstream
