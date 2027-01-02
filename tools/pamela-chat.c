@@ -26,6 +26,8 @@
 
 typedef struct {
     GtkWidget *window;
+    GtkWidget *panel;
+    GtkWidget *max_btn;
     GtkWidget *messages;
     GtkWidget *scrolled;
     GtkWidget *composer;
@@ -60,6 +62,10 @@ static const char *APP_CSS =
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
     "  padding: 12px 16px; }"
     ".header label { color: #ececf1; font-size: 14px; }"
+    ".max-btn { background: rgba(255, 255, 255, 0.07); color: #b5b5c0;"
+    "  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;"
+    "  padding: 3px 9px; font-size: 13px; min-height: 0; min-width: 0; }"
+    ".max-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffffff; }"
     ".dim-label { color: #9a9aa5; }"
     ".bubble-user { background: #1B5E34; border-radius: 16px; padding: 11px 16px; }"
     ".bubble-user label { color: #ffffff; }"
@@ -1369,7 +1375,7 @@ static void send_from_composer(ChatApp *app) {
 static gboolean on_composer_key(GtkWidget *widget, GdkEventKey *event, gpointer data) {
     (void)widget;
     ChatApp *app = data;
-    if (event->keyval == GDK_KEY_Escape) {
+    if (event->keyval == GDK_KEY_Escape && app->popup_mode) {
         gtk_widget_destroy(app->window);
         return TRUE;
     }
@@ -1445,6 +1451,42 @@ static void on_composer_changed(GtkTextBuffer *buf, gpointer data) {
     }
 }
 
+static void on_maximize_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    ChatApp *app = data;
+    if (!app->popup_mode || !app->window || !app->panel) return;
+    app->popup_mode = FALSE;
+
+    GtkWidget *old_win = app->window;
+    g_signal_handlers_disconnect_by_func(old_win, G_CALLBACK(on_destroy), app);
+
+    GtkWidget *new_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(new_win), "Pamela");
+    gtk_window_set_default_size(GTK_WINDOW(new_win), 760, 880);
+    gtk_window_set_decorated(GTK_WINDOW(new_win), FALSE);
+
+    g_object_ref(app->panel);
+    gtk_container_remove(GTK_CONTAINER(old_win), app->panel);
+    gtk_widget_set_margin_top(app->panel, 0);
+    gtk_widget_set_margin_bottom(app->panel, 0);
+    gtk_widget_set_margin_start(app->panel, 0);
+    gtk_widget_set_margin_end(app->panel, 0);
+    gtk_container_add(GTK_CONTAINER(new_win), app->panel);
+    g_object_unref(app->panel);
+
+    app->window = new_win;
+    g_signal_connect(new_win, "destroy", G_CALLBACK(on_destroy), app);
+    gtk_widget_destroy(old_win);
+
+    gtk_widget_show_all(new_win);
+    if (app->max_btn) gtk_widget_hide(app->max_btn);
+    if (!app->busy) {
+        gtk_widget_hide(app->status);
+        gtk_widget_hide(app->stop_btn);
+    }
+    gtk_widget_grab_focus(app->composer);
+}
+
 static void build_ui(ChatApp *app) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     app->window = window;
@@ -1478,6 +1520,7 @@ static void build_ui(ChatApp *app) {
     g_object_unref(css);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    app->panel = vbox;
     gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "popup-panel");
     if (app->popup_mode && gtk_layer_is_supported()) {
         /* Centered narrow panel: inset by margins (launchpad pattern). */
@@ -1497,10 +1540,13 @@ static void build_ui(ChatApp *app) {
     }
     gtk_container_add(GTK_CONTAINER(window), vbox);
 
-    /* Header: centered Pamela title only (no window buttons — Esc closes,
-       like Spotlight; --window mode is a normal app window). */
+    /* Header: centered Pamela title + maximize-to-Space button in popup mode. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(header), "header");
+
+    GtkWidget *left_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(left_spacer, 30, -1);
+    gtk_box_pack_start(GTK_BOX(header), left_spacer, FALSE, FALSE, 0);
 
     GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_hexpand(titles, TRUE);
@@ -1509,6 +1555,14 @@ static void build_ui(ChatApp *app) {
     gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(titles), title, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(header), titles, TRUE, TRUE, 0);
+
+    app->max_btn = gtk_button_new_with_label("⤢");
+    gtk_widget_set_tooltip_text(app->max_btn, "Mover para Space em tela cheia");
+    gtk_widget_set_valign(app->max_btn, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->max_btn), "max-btn");
+    g_signal_connect(app->max_btn, "clicked", G_CALLBACK(on_maximize_clicked), app);
+    gtk_box_pack_start(GTK_BOX(header), app->max_btn, FALSE, FALSE, 0);
+
     gtk_box_pack_start(GTK_BOX(vbox), header, FALSE, FALSE, 0);
 
     /* Messages. */
@@ -1581,6 +1635,7 @@ static void build_ui(ChatApp *app) {
 
     g_signal_connect(window, "destroy", G_CALLBACK(on_destroy), app);
     gtk_widget_show_all(window);
+    if (!app->popup_mode && app->max_btn) gtk_widget_hide(app->max_btn);
     gtk_widget_hide(app->status);
     gtk_widget_hide(app->stop_btn);
     gtk_widget_grab_focus(app->composer);

@@ -484,6 +484,7 @@ def parse_args(argv: list[str]) -> dict:
 
 
 def main() -> int:
+    invoked_as_pam = os.path.basename(sys.argv[0]) == "pam"
     opts = parse_args(sys.argv[1:])
     if opts["openai_bridge"]:
         return run_openai_bridge(opts["openai_bridge"])
@@ -501,6 +502,11 @@ def main() -> int:
         return print_dry_run(ai, prompt)
 
     interactive_tty = sys.stdin.isatty() and sys.stdout.isatty()
+    if invoked_as_pam and not opts["chat"] and not opts["print"]:
+        opts["in_terminal"] = True
+        if not interactive_tty:
+            opts["terminal"] = True
+
     if not prompt and not opts["in_terminal"] and not opts["chat"]:
         if opts["prompt_dmenu"] or not interactive_tty:
             prompt = prompt_via_dmenu()
@@ -510,7 +516,7 @@ def main() -> int:
             except (EOFError, KeyboardInterrupt):
                 return 0
         prompt = clean_prompt(prompt)
-    if not prompt and not opts["chat"]:
+    if not prompt and not opts["chat"] and not opts["in_terminal"]:
         return 0
 
     # Default from Spotlight (detached): native graphical messenger
