@@ -59,6 +59,8 @@ static const char *APP_CSS =
     ".popup-panel { background-color: rgba(28, 28, 34, 0.96);"
     "  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 18px;"
     "  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45); }"
+    ".fullscreen-panel { background-color: rgba(28, 28, 34, 0.98);"
+    "  border: none; border-radius: 0; box-shadow: none; }"
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
     "  padding: 12px 16px; }"
     ".header label { color: #ececf1; font-size: 14px; }"
@@ -1470,6 +1472,9 @@ static void on_maximize_clicked(GtkButton *btn, gpointer data) {
     gtk_widget_set_margin_bottom(app->panel, 0);
     gtk_widget_set_margin_start(app->panel, 0);
     gtk_widget_set_margin_end(app->panel, 0);
+    GtkStyleContext *sc = gtk_widget_get_style_context(app->panel);
+    gtk_style_context_remove_class(sc, "popup-panel");
+    gtk_style_context_add_class(sc, "fullscreen-panel");
     gtk_container_add(GTK_CONTAINER(new_win), app->panel);
     g_object_unref(app->panel);
 
@@ -1520,7 +1525,8 @@ static void build_ui(ChatApp *app) {
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     app->panel = vbox;
-    gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "popup-panel");
+    gtk_style_context_add_class(gtk_widget_get_style_context(vbox),
+                                app->popup_mode ? "popup-panel" : "fullscreen-panel");
     if (app->popup_mode && gtk_layer_is_supported()) {
         /* Centered narrow panel: inset by margins (launchpad pattern). */
         int margin_lr = 320;
