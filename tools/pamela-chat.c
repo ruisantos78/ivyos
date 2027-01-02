@@ -62,10 +62,9 @@ static const char *APP_CSS =
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
     "  padding: 12px 16px; }"
     ".header label { color: #ececf1; font-size: 14px; }"
-    ".max-btn { background: rgba(255, 255, 255, 0.07); color: #b5b5c0;"
-    "  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;"
-    "  padding: 3px 9px; font-size: 13px; min-height: 0; min-width: 0; }"
-    ".max-btn:hover { background: rgba(255, 255, 255, 0.16); color: #ffffff; }"
+    ".max-btn { background: #28C840; border: 1px solid rgba(0, 0, 0, 0.25);"
+    "  border-radius: 999px; padding: 0; min-width: 14px; min-height: 14px; }"
+    ".max-btn:hover { background: #34D94C; }"
     ".dim-label { color: #9a9aa5; }"
     ".bubble-user { background: #1B5E34; border-radius: 16px; padding: 11px 16px; }"
     ".bubble-user label { color: #ffffff; }"
@@ -1545,7 +1544,7 @@ static void build_ui(ChatApp *app) {
     gtk_style_context_add_class(gtk_widget_get_style_context(header), "header");
 
     GtkWidget *left_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_size_request(left_spacer, 30, -1);
+    gtk_widget_set_size_request(left_spacer, 14, -1);
     gtk_box_pack_start(GTK_BOX(header), left_spacer, FALSE, FALSE, 0);
 
     GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -1556,7 +1555,8 @@ static void build_ui(ChatApp *app) {
     gtk_box_pack_start(GTK_BOX(titles), title, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(header), titles, TRUE, TRUE, 0);
 
-    app->max_btn = gtk_button_new_with_label("⤢");
+    app->max_btn = gtk_button_new();
+    gtk_widget_set_size_request(app->max_btn, 14, 14);
     gtk_widget_set_tooltip_text(app->max_btn, "Mover para Space em tela cheia");
     gtk_widget_set_valign(app->max_btn, GTK_ALIGN_CENTER);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->max_btn), "max-btn");
