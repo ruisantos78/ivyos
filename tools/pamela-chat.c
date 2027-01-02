@@ -1694,6 +1694,7 @@ int main(int argc, char **argv) {
     g_set_prgname("pamela-chat");
     g_set_application_name("Pamela");
     gtk_init(&argc, &argv);
+    gtk_window_set_default_icon_name("pamela");
 
     ChatApp *app = g_new0(ChatApp, 1);
     app->assistant_text = g_string_new("");
