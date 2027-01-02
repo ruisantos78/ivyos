@@ -240,6 +240,28 @@ static void append_inline_pango(GString *out, const char *s, gsize len) {
                 }
             }
         }
+        /* Bare URL: https://... or http://... */
+        if ((i + 8 < len && strncmp(s + i, "https://", 8) == 0) ||
+            (i + 7 < len && strncmp(s + i, "http://", 7) == 0)) {
+            gsize j = i;
+            while (j < len && !isspace((unsigned char)s[j]) &&
+                   s[j] != '<' && s[j] != '>' && s[j] != '"' && s[j] != '\'') {
+                j++;
+            }
+            while (j > i && (s[j - 1] == '.' || s[j - 1] == ',' ||
+                             s[j - 1] == ';' || s[j - 1] == ')' || s[j - 1] == ']')) {
+                j--;
+            }
+            if (j > i + 8) {
+                g_string_append(out, "<a href=\"");
+                append_xml_escaped(out, s + i, j - i);
+                g_string_append(out, "\">");
+                append_xml_escaped(out, s + i, j - i);
+                g_string_append(out, "</a>");
+                i = j;
+                continue;
+            }
+        }
         append_xml_escaped(out, s + i, 1);
         i++;
     }
@@ -327,13 +349,55 @@ static void free_closure_data(gpointer data, GClosure *closure) {
     g_free(data);
 }
 
+static void copy_with_wl_copy(const char *text) {
+    if (!text || !*text) return;
+    char *wl_copy = g_find_program_in_path("wl-copy");
+    if (!wl_copy) return;
+    int stdin_fd = -1;
+    gchar *argv[] = {wl_copy, NULL};
+    if (g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
+                                 NULL, NULL, NULL, &stdin_fd, NULL, NULL, NULL)) {
+        FILE *f = fdopen(stdin_fd, "w");
+        if (f) {
+            fputs(text, f);
+            fclose(f);
+        } else {
+            close(stdin_fd);
+        }
+    }
+    g_free(wl_copy);
+}
+
 static void on_copy_code_clicked(GtkButton *btn, gpointer data) {
     const char *code = data;
     GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (cb && code) {
         gtk_clipboard_set_text(cb, code, -1);
     }
+    copy_with_wl_copy(code);
     gtk_button_set_label(btn, "Copied!");
+}
+
+static gboolean is_runnable_lang(const char *lang) {
+    if (!lang || !*lang) return TRUE;
+    return g_ascii_strcasecmp(lang, "sh") == 0 ||
+           g_ascii_strcasecmp(lang, "bash") == 0 ||
+           g_ascii_strcasecmp(lang, "zsh") == 0 ||
+           g_ascii_strcasecmp(lang, "shell") == 0 ||
+           g_ascii_strcasecmp(lang, "console") == 0 ||
+           g_ascii_strcasecmp(lang, "terminal") == 0;
+}
+
+static void on_run_code_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    const char *code = data;
+    if (!code || !*code) return;
+    const char *term = g_getenv("IVY_TERMINAL");
+    if (!term || !*term) term = "foot";
+    char *wrapped = g_strdup_printf("%s\necho \"\"\nprintf 'Press Enter to close... '\nread -r _", code);
+    gchar *argv[] = {(gchar *)term, "-e", "sh", "-c", wrapped, NULL};
+    g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    g_free(wrapped);
 }
 
 static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
@@ -347,6 +411,15 @@ static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
     gtk_label_set_xalign(GTK_LABEL(lang_lbl), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(lang_lbl), "code-lang");
     gtk_box_pack_start(GTK_BOX(header), lang_lbl, TRUE, TRUE, 0);
+
+    if (is_runnable_lang(lang)) {
+        GtkWidget *run_btn = gtk_button_new_with_label("▶ Run");
+        gtk_widget_set_tooltip_text(run_btn, "Executar no terminal");
+        gtk_style_context_add_class(gtk_widget_get_style_context(run_btn), "code-copy-btn");
+        g_signal_connect_data(run_btn, "clicked", G_CALLBACK(on_run_code_clicked),
+                              g_strdup(code), free_closure_data, 0);
+        gtk_box_pack_start(GTK_BOX(header), run_btn, FALSE, FALSE, 0);
+    }
 
     GtkWidget *copy_btn = gtk_button_new_with_label("Copy");
     gtk_style_context_add_class(gtk_widget_get_style_context(copy_btn), "code-copy-btn");
@@ -369,6 +442,15 @@ static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
     return frame;
 }
 
+static gboolean on_activate_link(GtkLabel *label, const gchar *uri, gpointer data) {
+    (void)label;
+    (void)data;
+    if (!uri || !*uri) return FALSE;
+    gchar *argv[] = {"xdg-open", (gchar *)uri, NULL};
+    g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    return TRUE;
+}
+
 static void add_prose_label(GtkWidget *box, const char *text, gsize len) {
     /* Trim leading/trailing blank lines around code blocks. */
     while (len > 0 && (*text == '\n' || *text == '\r')) { text++; len--; }
@@ -383,6 +465,7 @@ static void add_prose_label(GtkWidget *box, const char *text, gsize len) {
     gtk_label_set_max_width_chars(GTK_LABEL(lbl), 68);
     gtk_label_set_selectable(GTK_LABEL(lbl), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0);
+    g_signal_connect(lbl, "activate-link", G_CALLBACK(on_activate_link), NULL);
     gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
     g_free(markup);
 }
