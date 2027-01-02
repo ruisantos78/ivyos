@@ -1239,12 +1239,12 @@ static gchar **build_gaia_envp(const char *api_key) {
     }
 
     /* Prepend private sudo shim dir so non-interactive `sudo <cmd>` uses -A. */
-    char *shim_dir = g_build_filename(g_get_home_dir(), ".local", "share", "ivy", "pi", "bin", NULL);
+    char *shim_dir = g_build_filename(g_get_home_dir(), ".local", "share", "ivy", "bin", NULL);
     char *shim = g_build_filename(shim_dir, "sudo", NULL);
     if (!g_file_test(shim, G_FILE_TEST_IS_EXECUTABLE)) {
         g_free(shim_dir);
         g_free(shim);
-        shim_dir = g_strdup("/opt/ivy/pi/bin");
+        shim_dir = g_strdup("/opt/ivy/bin");
         shim = g_build_filename(shim_dir, "sudo", NULL);
     }
     if (g_file_test(shim, G_FILE_TEST_IS_EXECUTABLE)) {

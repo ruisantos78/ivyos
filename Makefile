@@ -84,12 +84,9 @@ install-user: apps
 		ln -sf ivy-pi "$(LOCAL_BIN)/pamela"; \
 		echo "ln -sf ivy-pi $(LOCAL_BIN)/pam"; \
 		ln -sf ivy-pi "$(LOCAL_BIN)/pam"; \
-		echo "install -Dm644 pi/AGENTS.md pi/APPEND_SYSTEM.md pi/skills/ivy-arch-agent/SKILL.md pi/extensions/ivy-ask-user.ts $(HOME)/.local/share/ivy/pi/..."; \
-		install -Dm644 pi/AGENTS.md "$(HOME)/.local/share/ivy/pi/AGENTS.md"; \
-		install -Dm644 pi/APPEND_SYSTEM.md "$(HOME)/.local/share/ivy/pi/APPEND_SYSTEM.md"; \
-		install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(HOME)/.local/share/ivy/pi/skills/ivy-arch-agent/SKILL.md"; \
-		install -Dm644 pi/extensions/ivy-ask-user.ts "$(HOME)/.local/share/ivy/pi/extensions/ivy-ask-user.ts"; \
-		install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(HOME)/.local/share/ivy/pi/bin/sudo"; \
+		echo "install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md $(HOME)/.local/share/ivy/gaia/skills/ivy-arch-agent/SKILL.md"; \
+		install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md "$(HOME)/.local/share/ivy/gaia/skills/ivy-arch-agent/SKILL.md"; \
+		install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(HOME)/.local/share/ivy/bin/sudo"; \
 	fi
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "install -Dm644 resources/ivy-settings.svg $(LOCAL_ICONS)/ivy-settings.svg"; \
@@ -135,12 +132,9 @@ update: install-user
 		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pamela"; \
 		echo "$(SUDO) ln -sf ivy-pi $(OPT_DIR)/pam"; \
 		$(SUDO) ln -sf ivy-pi "$(OPT_DIR)/pam"; \
-		echo "$(SUDO) install -Dm644 pi/AGENTS.md pi/APPEND_SYSTEM.md pi/skills/ivy-arch-agent/SKILL.md pi/extensions/ivy-ask-user.ts $(OPT_DIR)/pi/..."; \
-		$(SUDO) install -Dm644 pi/AGENTS.md "$(OPT_DIR)/pi/AGENTS.md"; \
-		$(SUDO) install -Dm644 pi/APPEND_SYSTEM.md "$(OPT_DIR)/pi/APPEND_SYSTEM.md"; \
-		$(SUDO) install -Dm644 pi/skills/ivy-arch-agent/SKILL.md "$(OPT_DIR)/pi/skills/ivy-arch-agent/SKILL.md"; \
-		$(SUDO) install -Dm644 pi/extensions/ivy-ask-user.ts "$(OPT_DIR)/pi/extensions/ivy-ask-user.ts"; \
-		$(SUDO) install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(OPT_DIR)/pi/bin/sudo"; \
+		echo "$(SUDO) install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md $(OPT_DIR)/gaia/skills/ivy-arch-agent/SKILL.md"; \
+		$(SUDO) install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md "$(OPT_DIR)/gaia/skills/ivy-arch-agent/SKILL.md"; \
+		$(SUDO) install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(OPT_DIR)/bin/sudo"; \
 	fi
 	@if [ -f scripts/ivy-greeter-session.sh ]; then \
 		echo "$(SUDO) install -m755 scripts/ivy-greeter-session.sh $(OPT_DIR)/ivy-greeter-session"; \

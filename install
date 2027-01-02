@@ -10,10 +10,9 @@
 #      screenshot, shell, audio, network packages>
 #   2. AUR (yay/paru): elephant, elephant-menus, elephant-desktopapplications,
 #      walker-bin (fallback: walker) for Spotlight + Pi AI
-#   2b. Pi tools via npm into ~/.local: pi (@earendil-works/pi-coding-agent)
-#      and pi-roam (@earendil-works/pi-roam); arch-mcp runs via uvx (pacman
-#      step 1). After configs (step 7), `ivy-pi --setup` writes the Pi/Roam
-#      agent configs (~/.pi/agent, ~/.config/pi).
+#   2b. Pamela AI engine: gaiacpp native binary into ~/.local/bin/gaiacpp;
+#      arch-mcp runs via uvx (pacman step 1). After configs (step 7),
+#      `ivy-pi --setup` writes ~/.config/ivy/gaia/mcp.json and ~/.gaia/skills/.
 #   3. usermod -aG video,input,seat,audio "$USER"
 #   4. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber
@@ -65,10 +64,9 @@ PACKAGES=(
   brightnessctl playerctl alsa-utils
   pipewire pipewire-pulse wireplumber
   networkmanager bluez bluez-utils python ttf-dejavu
-  # Pi AI: Pi CLI (npm, needs Node >= 22.19) + uv/uvx for the arch-mcp server;
-  # pi-roam itself is installed from npm in step 2b (see install_pi_tools).
+  # Pamela AI: uv/uvx for the arch-mcp server; gaiacpp is installed in step 2b.
   # Pamela is summoned with Cmd+Esc (no tray icon).
-  nodejs npm uv
+  uv
 )
 
 ELEPHANT_AUR_PACKAGES=(
@@ -94,7 +92,7 @@ Options:
   --overwrite-config   Overwrite existing config files (backs them up to *.bak.<timestamp>)
   --skip-pacman        Skip the official pacman install/upgrade step
   --skip-aur           Skip installing Walker + Elephant from the AUR
-  --skip-pi            Skip installing Pi CLI + Pi Roam (npm) and ivy-pi --setup
+  --skip-ai            Skip installing gaiacpp and running ivy-pi --setup
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
@@ -171,11 +169,10 @@ find_aur_helper() {
 bootstrap_yay() {
   local tmpdir pkg
   tmpdir=$(mktemp -d)
+  local mk=(makepkg -si --needed --noconfirm)
   for pkg in yay-bin yay; do
     log "Bootstrapping AUR helper ($pkg) with makepkg..."
     if run_tty git clone --depth=1 "https://aur.archlinux.org/${pkg}.git" "$tmpdir/$pkg"; then
-      local mk=(makepkg -si --needed)
-      [ "$ASSUME_YES" -eq 1 ] && mk+=(--noconfirm)
       if (cd "$tmpdir/$pkg" && run_tty "${mk[@]}"); then
         rm -rf -- "$tmpdir"
         return 0
@@ -214,8 +211,12 @@ install_aur_spotlight() {
     }
   fi
 
-  local aur_cmd=("$helper" -S --needed)
-  [ "$ASSUME_YES" -eq 1 ] && aur_cmd+=(--noconfirm)
+  local aur_cmd=("$helper" -S --needed --noconfirm)
+  if [ "$helper" = "yay" ]; then
+    aur_cmd+=(--answerclean None --answerdiff None)
+  elif [ "$helper" = "paru" ]; then
+    aur_cmd+=(--skipreview)
+  fi
 
   log "Installing Elephant providers from AUR with $helper..."
   if ! run_tty "${aur_cmd[@]}" "${ELEPHANT_AUR_PACKAGES[@]}"; then
@@ -232,34 +233,57 @@ install_aur_spotlight() {
   fi
 }
 
-install_pi_tools() {
-  # Pi CLI + Pi Roam from npm into ~/.local (same layout the official
-  # pi.dev installers use; no sudo, survives as ~/.local/bin/{pi,pi-roam}).
-  # Optional-but-core for Spotlight's Pi AI: failures warn, never abort.
-  local npm_cmd=(npm install -g --prefix "$HOME/.local" --ignore-scripts)
+install_gaia_tools() {
+  # Native GAIA agent binary (gaiacpp) into ~/.local/bin (no sudo, no Node.js).
+  local dest="$HOME/.local/bin/gaiacpp"
+  local url="https://github.com/amd/gaia/releases/download/v0.28.3-rc18/gaiacpp-linux-x64.tar.gz"
   if [ "$DRY_RUN" -eq 1 ]; then
-    print_cmd "${npm_cmd[@]}" @earendil-works/pi-coding-agent
-    print_cmd "${npm_cmd[@]}" @earendil-works/pi-roam
+    print_cmd mkdir -p "$HOME/.local/bin"
+    print_cmd sh -c "curl -fL '$url' | tar xz -C '$HOME/.local/bin' && chmod +x '$dest'"
     return 0
   fi
-  if ! command -v npm >/dev/null 2>&1; then
-    warn "npm not found (nodejs/npm come from the pacman step); skipping Pi tools — install Node >= 22.19 and re-run, or: npm install -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent"
+  if command -v gaiacpp >/dev/null 2>&1 || [ -x "$dest" ]; then
+    log "gaiacpp already installed, skipping"
     return 0
   fi
-  if command -v pi >/dev/null 2>&1 || [ -x "$HOME/.local/bin/pi" ]; then
-    log "Pi CLI already installed, skipping"
-  else
-    log "Installing Pi CLI (@earendil-works/pi-coding-agent) into ~/.local..."
-    run_tty "${npm_cmd[@]}" @earendil-works/pi-coding-agent \
-      || warn "Pi CLI install failed (continuing): npm install -g @earendil-works/pi-coding-agent — or use https://pi.dev/install.sh"
+  if ! command -v curl >/dev/null 2>&1; then
+    warn "curl not found; skipping gaiacpp install"
+    return 0
   fi
-  if command -v pi-roam >/dev/null 2>&1 || [ -x "$HOME/.local/bin/pi-roam" ]; then
-    log "Pi Roam already installed, skipping"
+  log "Installing gaiacpp (native GAIA agent) into ~/.local/bin..."
+  mkdir -p "$HOME/.local/bin"
+  if curl -fL "$url" | tar xz -C "$HOME/.local/bin" && chmod +x "$dest"; then
+    log "installed $dest ($("$dest" --version 2>/dev/null || echo 'ok'))"
   else
-    log "Installing Pi Roam (@earendil-works/pi-roam, alpha web UI) into ~/.local..."
-    run_tty "${npm_cmd[@]}" @earendil-works/pi-roam \
-      || warn "Pi Roam install failed (continuing): npm install -g @earendil-works/pi-roam — or use https://pi.dev/roam/install.sh"
+    warn "gaiacpp install failed (continuing): curl -fL $url | tar xz -C ~/.local/bin"
   fi
+}
+
+SUDO_KEEPALIVE_PID=""
+cleanup_sudo_keepalive() {
+  if [ -n "${SUDO_KEEPALIVE_PID:-}" ]; then
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    wait "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+  fi
+}
+
+start_sudo_keepalive() {
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  log "Validating sudo once for the installation..."
+  if [ -r /dev/tty ]; then
+    sudo -v </dev/tty
+  else
+    sudo -v
+  fi
+  trap cleanup_sudo_keepalive EXIT
+  (
+    while true; do
+      sleep 50
+      sudo -n true 2>/dev/null || exit 0
+      kill -0 $$ 2>/dev/null || exit 0
+    done
+  ) &
+  SUDO_KEEPALIVE_PID=$!
 }
 
 confirm() {
@@ -320,7 +344,7 @@ while [ $# -gt 0 ]; do
     --overwrite-config) OVERWRITE_CONFIG=1 ;;
     --skip-pacman) SKIP_PACMAN=1 ;;
     --skip-aur) SKIP_AUR=1 ;;
-    --skip-pi) SKIP_PI=1 ;;
+    --skip-ai|--skip-pi) SKIP_PI=1 ;;
     --skip-groups) SKIP_GROUPS=1 ;;
     --skip-services) SKIP_SERVICES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
@@ -358,6 +382,8 @@ log "  user:        $CURRENT_USER"
 [ "$DRY_RUN" -eq 1 ] && log "  mode:        DRY RUN — nothing will be executed"
 
 confirm
+ASSUME_YES=1
+start_sudo_keepalive
 
 # ------------------------------------------------------------ 1. packages
 if [ "$SKIP_PACMAN" -eq 1 ]; then
@@ -396,11 +422,11 @@ else
   install_aur_spotlight
 fi
 
-# ---------------------------------------------------------- 2b. Pi tools
+# ---------------------------------------------------------- 2b. GAIA (Pamela)
 if [ "$SKIP_PI" -eq 1 ]; then
-  warn "skipping Pi tools step (--skip-pi)"
+  warn "skipping Pamela AI step (--skip-ai)"
 else
-  install_pi_tools
+  install_gaia_tools
 fi
 
 # --------------------------------------------------------------- 3. groups
@@ -416,9 +442,7 @@ if [ "$SKIP_SERVICES" -eq 1 ]; then
   warn "skipping services step (--skip-services)"
 else
   log "Enabling system services (seatd is only needed when not using logind)..."
-  run_warn 0 sudo systemctl enable --now seatd
-  run_warn 0 sudo systemctl enable --now NetworkManager
-  run_warn 0 sudo systemctl enable --now bluetooth
+  run_warn 0 sudo systemctl enable --now seatd NetworkManager bluetooth
   log "Enabling the user PipeWire audio stack..."
   run_warn 0 systemctl --user enable --now pipewire pipewire-pulse wireplumber
 fi
@@ -470,13 +494,11 @@ copy_config "$INSTALL_DIR/walker/config.toml"     "$HOME/.config/walker/config.t
 copy_config "$INSTALL_DIR/elephant/elephant.toml" "$HOME/.config/elephant/elephant.toml" 644
 copy_config "$INSTALL_DIR/elephant/menus/ai.lua"  "$HOME/.config/elephant/menus/ai.lua" 644
 
-# ------------------------------------------------------------- 8. Pi setup
+# ------------------------------------------------------------- 8. Pamela setup
 if [ "$SKIP_PI" -eq 1 ] || [ "$SKIP_BUILD" -eq 1 ]; then
-  warn "skipping ivy-pi --setup (--skip-pi or --skip-build)"
+  warn "skipping ivy-pi --setup (--skip-ai or --skip-build)"
 elif [ -x "$HOME/.local/bin/ivy-pi" ]; then
-  log "Writing Pi agent configs (FreeAI provider + arch-mcp + ivy-arch-agent skill; ivy-pi --setup)..."
-  # --setup ends with --check, which runs `pi mcp list` and downloads the
-  # arch-ops-server via uvx on first use; never abort the install for it.
+  log "Writing Pamela (GAIA) configs (arch-mcp + ivy-arch-agent skill; ivy-pi --setup)..."
   run_warn 0 "$HOME/.local/bin/ivy-pi" --setup
 else
   warn "ivy-pi not found at ~/.local/bin/ivy-pi; run 'make install-user && ivy-pi --setup' afterwards"
@@ -497,7 +519,7 @@ cat <<EOF
   3. Configs: ~/.config/ivy/config.toml, ~/.config/walker/config.toml,
      ~/.config/elephant/ (existing files were preserved; re-run with
      --overwrite-config to reset them to the shipped defaults)
-  4. Pi AI (Spotlight \$ / @pi): set your freeai.com API key in
-     ivy-settings > Pi AI, then verify with:  ivy-pi --check
-     (Pi CLI + Pi Roam were installed into ~/.local/bin; arch-mcp via uvx)
+  4. Pamela AI (Spotlight \$ / Cmd+Esc): set your API key in
+     ivy-settings > Pamela AI, then verify with:  ivy-pi --check
+     (gaiacpp was installed into ~/.local/bin; arch-mcp via uvx)
 EOF
