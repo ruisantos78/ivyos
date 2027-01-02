@@ -1597,6 +1597,33 @@ static void build_ui(ChatApp *app) {
     gtk_widget_set_margin_end(composer_row, 14);
     gtk_widget_set_margin_top(composer_row, 8);
     gtk_widget_set_margin_bottom(composer_row, 12);
+
+    GdkPixbuf *avatar_pb = NULL;
+    char *local_icon = g_build_filename(g_get_home_dir(), ".local", "share", "icons",
+                                        "hicolor", "512x512", "apps", "pamela.png", NULL);
+    const char *icon_paths[] = {
+        local_icon,
+        "/usr/share/icons/hicolor/512x512/apps/pamela.png",
+        "resources/pamela.png",
+        NULL
+    };
+    for (int i = 0; icon_paths[i] && !avatar_pb; i++) {
+        if (g_file_test(icon_paths[i], G_FILE_TEST_IS_REGULAR)) {
+            avatar_pb = gdk_pixbuf_new_from_file_at_scale(icon_paths[i], 38, 38, TRUE, NULL);
+        }
+    }
+    g_free(local_icon);
+    if (!avatar_pb) {
+        avatar_pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(),
+                                             "pamela", 38, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+    }
+    if (avatar_pb) {
+        GtkWidget *avatar = gtk_image_new_from_pixbuf(avatar_pb);
+        gtk_widget_set_valign(avatar, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(GTK_BOX(composer_row), avatar, FALSE, FALSE, 0);
+        g_object_unref(avatar_pb);
+    }
+
     GtkWidget *composer_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(composer_box), "composer-box");
     gtk_widget_set_hexpand(composer_box, TRUE);
