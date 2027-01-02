@@ -1,6 +1,6 @@
 Name = "ai"
 NamePretty = "Pamela"
-Icon = "system-search"
+Icon = "pamela"
 Cache = false
 FixedOrder = true
 MinScore = 0
@@ -43,7 +43,7 @@ function GetEntries()
         {
             Text = "Ask Pamela",
             Value = "ask",
-            Icon = "system-search",
+            Icon = "pamela",
             Keywords = { "pamela", "@pamela", "@pi", "pi", "ia", "ai", "llm", "instalar", "install", "ask", "ajuda" },
         },
     }

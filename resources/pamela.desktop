@@ -3,6 +3,6 @@ Type=Application
 Name=Pamela
 Comment=Chat with Pamela
 Exec=pamela-chat
-Icon=system-search
+Icon=pamela
 Categories=Utility;
 Terminal=false

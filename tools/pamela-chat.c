@@ -59,6 +59,8 @@ static const char *APP_CSS =
     ".popup-panel { background-color: rgba(28, 28, 34, 0.96);"
     "  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 18px;"
     "  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45); }"
+    ".fullscreen-panel { background-color: rgba(28, 28, 34, 0.98);"
+    "  border: none; border-radius: 0; box-shadow: none; }"
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
     "  padding: 12px 16px; }"
     ".header label { color: #ececf1; font-size: 14px; }"
@@ -99,6 +101,8 @@ static const char *APP_CSS =
     "  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px;"
     "  padding: 6px 14px; }"
     ".ask-btn:hover { background: rgba(255, 255, 255, 0.18); }"
+    ".ask-btn:focus, .ask-btn-primary:focus, .ask-btn-cancel:focus {"
+    "  box-shadow: 0 0 0 2px #7ee2a0; }"
     ".ask-btn-primary { background: #1B5E34; color: #ffffff;"
     "  border: none; border-radius: 10px; padding: 6px 14px; font-weight: bold; }"
     ".ask-btn-primary:hover { background: #227340; }"
@@ -238,6 +242,28 @@ static void append_inline_pango(GString *out, const char *s, gsize len) {
                 }
             }
         }
+        /* Bare URL: https://... or http://... */
+        if ((i + 8 < len && strncmp(s + i, "https://", 8) == 0) ||
+            (i + 7 < len && strncmp(s + i, "http://", 7) == 0)) {
+            gsize j = i;
+            while (j < len && !isspace((unsigned char)s[j]) &&
+                   s[j] != '<' && s[j] != '>' && s[j] != '"' && s[j] != '\'') {
+                j++;
+            }
+            while (j > i && (s[j - 1] == '.' || s[j - 1] == ',' ||
+                             s[j - 1] == ';' || s[j - 1] == ')' || s[j - 1] == ']')) {
+                j--;
+            }
+            if (j > i + 8) {
+                g_string_append(out, "<a href=\"");
+                append_xml_escaped(out, s + i, j - i);
+                g_string_append(out, "\">");
+                append_xml_escaped(out, s + i, j - i);
+                g_string_append(out, "</a>");
+                i = j;
+                continue;
+            }
+        }
         append_xml_escaped(out, s + i, 1);
         i++;
     }
@@ -325,13 +351,55 @@ static void free_closure_data(gpointer data, GClosure *closure) {
     g_free(data);
 }
 
+static void copy_with_wl_copy(const char *text) {
+    if (!text || !*text) return;
+    char *wl_copy = g_find_program_in_path("wl-copy");
+    if (!wl_copy) return;
+    int stdin_fd = -1;
+    gchar *argv[] = {wl_copy, NULL};
+    if (g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
+                                 NULL, NULL, NULL, &stdin_fd, NULL, NULL, NULL)) {
+        FILE *f = fdopen(stdin_fd, "w");
+        if (f) {
+            fputs(text, f);
+            fclose(f);
+        } else {
+            close(stdin_fd);
+        }
+    }
+    g_free(wl_copy);
+}
+
 static void on_copy_code_clicked(GtkButton *btn, gpointer data) {
     const char *code = data;
     GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (cb && code) {
         gtk_clipboard_set_text(cb, code, -1);
     }
+    copy_with_wl_copy(code);
     gtk_button_set_label(btn, "Copied!");
+}
+
+static gboolean is_runnable_lang(const char *lang) {
+    if (!lang || !*lang) return TRUE;
+    return g_ascii_strcasecmp(lang, "sh") == 0 ||
+           g_ascii_strcasecmp(lang, "bash") == 0 ||
+           g_ascii_strcasecmp(lang, "zsh") == 0 ||
+           g_ascii_strcasecmp(lang, "shell") == 0 ||
+           g_ascii_strcasecmp(lang, "console") == 0 ||
+           g_ascii_strcasecmp(lang, "terminal") == 0;
+}
+
+static void on_run_code_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    const char *code = data;
+    if (!code || !*code) return;
+    const char *term = g_getenv("IVY_TERMINAL");
+    if (!term || !*term) term = "foot";
+    char *wrapped = g_strdup_printf("%s\necho \"\"\nprintf 'Press Enter to close... '\nread -r _", code);
+    gchar *argv[] = {(gchar *)term, "-e", "sh", "-c", wrapped, NULL};
+    g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    g_free(wrapped);
 }
 
 static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
@@ -345,6 +413,15 @@ static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
     gtk_label_set_xalign(GTK_LABEL(lang_lbl), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(lang_lbl), "code-lang");
     gtk_box_pack_start(GTK_BOX(header), lang_lbl, TRUE, TRUE, 0);
+
+    if (is_runnable_lang(lang)) {
+        GtkWidget *run_btn = gtk_button_new_with_label("▶ Run");
+        gtk_widget_set_tooltip_text(run_btn, "Executar no terminal");
+        gtk_style_context_add_class(gtk_widget_get_style_context(run_btn), "code-copy-btn");
+        g_signal_connect_data(run_btn, "clicked", G_CALLBACK(on_run_code_clicked),
+                              g_strdup(code), free_closure_data, 0);
+        gtk_box_pack_start(GTK_BOX(header), run_btn, FALSE, FALSE, 0);
+    }
 
     GtkWidget *copy_btn = gtk_button_new_with_label("Copy");
     gtk_style_context_add_class(gtk_widget_get_style_context(copy_btn), "code-copy-btn");
@@ -367,6 +444,15 @@ static GtkWidget *make_code_block_widget(const char *lang, const char *code) {
     return frame;
 }
 
+static gboolean on_activate_link(GtkLabel *label, const gchar *uri, gpointer data) {
+    (void)label;
+    (void)data;
+    if (!uri || !*uri) return FALSE;
+    gchar *argv[] = {"xdg-open", (gchar *)uri, NULL};
+    g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    return TRUE;
+}
+
 static void add_prose_label(GtkWidget *box, const char *text, gsize len) {
     /* Trim leading/trailing blank lines around code blocks. */
     while (len > 0 && (*text == '\n' || *text == '\r')) { text++; len--; }
@@ -381,6 +467,7 @@ static void add_prose_label(GtkWidget *box, const char *text, gsize len) {
     gtk_label_set_max_width_chars(GTK_LABEL(lbl), 68);
     gtk_label_set_selectable(GTK_LABEL(lbl), TRUE);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0);
+    g_signal_connect(lbl, "activate-link", G_CALLBACK(on_activate_link), NULL);
     gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
     g_free(markup);
 }
@@ -731,6 +818,7 @@ static void finalize_ask(AskCtx *ctx, const char *summary) {
     gtk_widget_show(ctx->result_lbl);
     set_status(ctx->app, "Pamela trabalhando…");
     scroll_bottom(ctx->app);
+    if (ctx->app->composer) gtk_widget_grab_focus(ctx->app->composer);
 }
 
 static void on_ask_option_clicked(GtkButton *btn, gpointer data) {
@@ -836,6 +924,7 @@ static void handle_needs_confirmation(ChatApp *app, JsonObject *root) {
     gtk_widget_hide(result_lbl);
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *first_btn = NULL;
     const char *decisions[3] = {"allow", (always_scope && *always_scope) ? "always" : NULL, "deny"};
     const char *labels[3] = {"Allow", "Always", "Deny"};
     const char *classes[3] = {"ask-btn-primary", "ask-btn", "ask-btn-cancel"};
@@ -852,10 +941,12 @@ static void handle_needs_confirmation(ChatApp *app, JsonObject *root) {
         ctx->result_lbl = result_lbl;
         g_signal_connect(btn, "clicked", G_CALLBACK(on_ask_option_clicked), ctx);
         gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+        if (!first_btn) first_btn = btn;
     }
     gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
     gtk_widget_show_all(card);
     gtk_widget_hide(result_lbl);
+    if (first_btn) gtk_widget_grab_focus(first_btn);
     set_status(app, "Waiting for approval…");
     scroll_bottom(app);
 }
@@ -1470,6 +1561,9 @@ static void on_maximize_clicked(GtkButton *btn, gpointer data) {
     gtk_widget_set_margin_bottom(app->panel, 0);
     gtk_widget_set_margin_start(app->panel, 0);
     gtk_widget_set_margin_end(app->panel, 0);
+    GtkStyleContext *sc = gtk_widget_get_style_context(app->panel);
+    gtk_style_context_remove_class(sc, "popup-panel");
+    gtk_style_context_add_class(sc, "fullscreen-panel");
     gtk_container_add(GTK_CONTAINER(new_win), app->panel);
     g_object_unref(app->panel);
 
@@ -1520,7 +1614,8 @@ static void build_ui(ChatApp *app) {
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     app->panel = vbox;
-    gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "popup-panel");
+    gtk_style_context_add_class(gtk_widget_get_style_context(vbox),
+                                app->popup_mode ? "popup-panel" : "fullscreen-panel");
     if (app->popup_mode && gtk_layer_is_supported()) {
         /* Centered narrow panel: inset by margins (launchpad pattern). */
         int margin_lr = 320;
@@ -1591,6 +1686,33 @@ static void build_ui(ChatApp *app) {
     gtk_widget_set_margin_end(composer_row, 14);
     gtk_widget_set_margin_top(composer_row, 8);
     gtk_widget_set_margin_bottom(composer_row, 12);
+
+    GdkPixbuf *avatar_pb = NULL;
+    char *local_icon = g_build_filename(g_get_home_dir(), ".local", "share", "icons",
+                                        "hicolor", "512x512", "apps", "pamela.png", NULL);
+    const char *icon_paths[] = {
+        local_icon,
+        "/usr/share/icons/hicolor/512x512/apps/pamela.png",
+        "resources/pamela.png",
+        NULL
+    };
+    for (int i = 0; icon_paths[i] && !avatar_pb; i++) {
+        if (g_file_test(icon_paths[i], G_FILE_TEST_IS_REGULAR)) {
+            avatar_pb = gdk_pixbuf_new_from_file_at_scale(icon_paths[i], 38, 38, TRUE, NULL);
+        }
+    }
+    g_free(local_icon);
+    if (!avatar_pb) {
+        avatar_pb = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(),
+                                             "pamela", 38, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+    }
+    if (avatar_pb) {
+        GtkWidget *avatar = gtk_image_new_from_pixbuf(avatar_pb);
+        gtk_widget_set_valign(avatar, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(GTK_BOX(composer_row), avatar, FALSE, FALSE, 0);
+        g_object_unref(avatar_pb);
+    }
+
     GtkWidget *composer_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(composer_box), "composer-box");
     gtk_widget_set_hexpand(composer_box, TRUE);
@@ -1694,6 +1816,7 @@ int main(int argc, char **argv) {
     g_set_prgname("pamela-chat");
     g_set_application_name("Pamela");
     gtk_init(&argc, &argv);
+    gtk_window_set_default_icon_name("pamela");
 
     ChatApp *app = g_new0(ChatApp, 1);
     app->assistant_text = g_string_new("");

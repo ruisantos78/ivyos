@@ -91,6 +91,11 @@ install-user: apps
 		install -Dm644 resources/ivy-settings.svg "$(LOCAL_ICONS)/ivy-settings.svg"; \
 		gtk-update-icon-cache -f "$(HOME)/.local/share/icons/hicolor" 2>/dev/null || true; \
 	fi
+	@if [ -f resources/pamela.png ]; then \
+		echo "install -Dm644 resources/pamela.png $(HOME)/.local/share/icons/hicolor/512x512/apps/pamela.png"; \
+		install -Dm644 resources/pamela.png "$(HOME)/.local/share/icons/hicolor/512x512/apps/pamela.png"; \
+		gtk-update-icon-cache -f "$(HOME)/.local/share/icons/hicolor" 2>/dev/null || true; \
+	fi
 	@if [ -f resources/ivy-settings.desktop ]; then \
 		echo "install -Dm644 resources/ivy-settings.desktop $(LOCAL_APPS)/ivy-settings.desktop"; \
 		install -Dm644 resources/ivy-settings.desktop "$(LOCAL_APPS)/ivy-settings.desktop"; \
@@ -159,6 +164,11 @@ update: install-user
 	@if [ -f resources/ivy-settings.svg ]; then \
 		echo "$(SUDO) install -Dm644 resources/ivy-settings.svg $(SYS_ICONS)/ivy-settings.svg"; \
 		$(SUDO) install -Dm644 resources/ivy-settings.svg "$(SYS_ICONS)/ivy-settings.svg"; \
+		$(SUDO) gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true; \
+	fi
+	@if [ -f resources/pamela.png ]; then \
+		echo "$(SUDO) install -Dm644 resources/pamela.png /usr/share/icons/hicolor/512x512/apps/pamela.png"; \
+		$(SUDO) install -Dm644 resources/pamela.png "/usr/share/icons/hicolor/512x512/apps/pamela.png"; \
 		$(SUDO) gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true; \
 	fi
 
