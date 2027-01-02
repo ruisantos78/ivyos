@@ -24,6 +24,7 @@ so no secret is ever duplicated or committed.
 
 import base64
 import glob
+import http.server
 import json
 import os
 import re
@@ -32,7 +33,9 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
 import urllib.request
 
 DEFAULT_BASE_URL = "https://www.freeai.com/api/v1"
@@ -44,6 +47,9 @@ ROAM_DEFAULT_PORT = 8799
 CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 AI_CONFIG_PATH = os.path.join(CONFIG_HOME, "ivy", "ai.json")
 IVY_SKILLS_DIR = os.path.join(CONFIG_HOME, "ivy", "skills")
+GAIA_CONFIG_DIR = os.path.join(CONFIG_HOME, "ivy", "gaia")
+GAIA_MCP_PATH = os.path.join(GAIA_CONFIG_DIR, "mcp.json")
+GAIA_HOME_DIR = os.path.expanduser("~/.gaia")
 PI_AGENT_DIR = os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
 ROAM_SERVER_DIR = os.path.join(CONFIG_HOME, "pi", "server", "default")
 ROAM_MACHINE_MCP_PATH = os.path.join(CONFIG_HOME, "pi", "mcp.json")
@@ -247,20 +253,30 @@ def run_setup(ai: dict | None = None, quiet: bool = False) -> list[str]:
         write_json(settings_path, settings)
         written.append(settings_path)
 
+    data = read_json(GAIA_MCP_PATH)
+    servers = data.get("mcpServers") if isinstance(data.get("mcpServers"), dict) else {}
+    servers.update(mcp["mcpServers"])
+    data["mcpServers"] = servers
+    write_json(GAIA_MCP_PATH, data)
+    written.append(GAIA_MCP_PATH)
+
     assets = pi_assets_dir()
     skill_src = (
         os.path.join(assets, "skills", "ivy-arch-agent", "SKILL.md") if assets else None
     )
-    skill_dst = os.path.join(PI_AGENT_DIR, "skills", "ivy-arch-agent", "SKILL.md")
-    os.makedirs(os.path.dirname(skill_dst), exist_ok=True)
     if skill_src and os.path.isfile(skill_src):
         with open(skill_src, "r", encoding="utf-8") as fh:
             content = fh.read()
     else:
         content = FALLBACK_SKILL_MD
-    with open(skill_dst, "w", encoding="utf-8") as fh:
-        fh.write(content)
-    written.append(skill_dst)
+    for skill_dst in (
+        os.path.join(GAIA_HOME_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
+        os.path.join(PI_AGENT_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
+    ):
+        os.makedirs(os.path.dirname(skill_dst), exist_ok=True)
+        with open(skill_dst, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        written.append(skill_dst)
 
     agents_src = os.path.join(assets, "AGENTS.md") if assets else None
     agents_default = FALLBACK_AGENTS_MD
@@ -299,11 +315,8 @@ def run_setup(ai: dict | None = None, quiet: bool = False) -> list[str]:
 
 def ensure_setup(ai: dict) -> None:
     needed = [
-        os.path.join(PI_AGENT_DIR, "models.json"),
-        os.path.join(PI_AGENT_DIR, "mcp.json"),
-        os.path.join(PI_AGENT_DIR, "APPEND_SYSTEM.md"),
-        os.path.join(PI_AGENT_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
-        os.path.join(PI_AGENT_DIR, "extensions", "ivy-ask-user.ts"),
+        GAIA_MCP_PATH,
+        os.path.join(GAIA_HOME_DIR, "skills", "ivy-arch-agent", "SKILL.md"),
     ]
     if not all(os.path.isfile(p) for p in needed):
         run_setup(ai, quiet=True)
@@ -673,11 +686,120 @@ def open_roam(prompt: str) -> int:
     return 0
 
 
-def pi_command(pi_bin: str, prompt: str, mode_print: bool) -> list[str]:
-    cmd = [pi_bin]
+def needs_openai_bridge(base_url: str) -> bool:
+    u = base_url.rstrip("/")
+    if not u.endswith("/api/v1"):
+        return False
+    return not u.startswith(("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"))
+
+
+def start_openai_bridge_server(upstream_url: str) -> tuple[http.server.ThreadingHTTPServer, int]:
+    upstream = upstream_url.rstrip("/")
+
+    class BridgeHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _forward(self, method: str) -> None:
+            path = self.path
+            if path.startswith("/v1"):
+                path = path[3:]
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length > 0 else None
+            headers = {
+                "User-Agent": "ivy-gaia-bridge/1.0",
+            }
+            if self.headers.get("Content-Type"):
+                headers["Content-Type"] = self.headers["Content-Type"]
+            if self.headers.get("Authorization"):
+                headers["Authorization"] = self.headers["Authorization"]
+            req = urllib.request.Request(upstream + path, data=body, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    self.send_response(resp.status)
+                    for k, v in resp.headers.items():
+                        if k.lower() in ("content-type", "cache-control"):
+                            self.send_header(k, v)
+                    self.end_headers()
+                    while True:
+                        chunk = resp.read(4096)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except urllib.error.HTTPError as err:
+                err_body = err.read()
+                self.send_response(err.code)
+                self.send_header("Content-Type", err.headers.get("Content-Type", "application/json"))
+                self.end_headers()
+                if err_body:
+                    self.wfile.write(err_body)
+            except Exception as err:
+                msg = json.dumps({"error": {"message": str(err)}}).encode("utf-8")
+                self.send_response(502)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(msg)
+
+        def do_POST(self):
+            self._forward("POST")
+
+        def do_GET(self):
+            self._forward("GET")
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BridgeHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, port
+
+
+def run_openai_bridge(upstream_url: str) -> int:
+    srv, port = start_openai_bridge_server(upstream_url)
+    print(f"http://127.0.0.1:{port}/v1", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        srv.shutdown()
+    return 0
+
+
+def load_api_key() -> str:
+    env_key = (
+        os.environ.get("GAIA_API_KEY")
+        or os.environ.get("FREEAI_API_KEY")
+        or os.environ.get("IVY_AI_API_KEY")
+    )
+    if env_key:
+        return env_key.strip()
+    data = read_json(AI_CONFIG_PATH)
+    return str(data.get("api_key") or data.get("apiKey") or "").strip()
+
+
+def gaia_command(gaia_bin: str, ai: dict, base_url: str, prompt: str, mode_print: bool) -> list[str]:
+    cmd = [
+        gaia_bin,
+        "--base-url", base_url,
+        "-m", ai["model"],
+        "--ctx-size", "32768",
+        "--max-tokens", "8192",
+        "--native-tools", "always",
+        "--no-memory",
+        "--no-documents",
+        "--no-vision",
+        "--no-image-generation",
+        "--no-step-list",
+        "--allow-dir", os.path.expanduser("~"),
+    ]
+    if ai["has_key"]:
+        cmd.extend(["--api-key-env", "GAIA_API_KEY"])
+    if os.path.isfile(GAIA_MCP_PATH):
+        cmd.extend(["--mcp-config", GAIA_MCP_PATH])
     if mode_print:
-        cmd.append("--print")
-    if prompt:
+        cmd.extend(["-p", prompt] if prompt else ["-p"])
+    elif prompt:
         cmd.append(prompt)
     return cmd
 
@@ -692,7 +814,7 @@ def find_chat_binary() -> str | None:
 
 
 def spawn_chat(prompt: str, window: bool = False) -> bool:
-    """Launch the native graphical messenger (ivy-pi-chat.c) detached, Pi via RPC inside it.
+    """Launch the native graphical messenger (ivy-pi-chat.c) detached, GAIA (--stdio) inside it.
 
     Default is the dark layer-shell popup (like Spotlight); window=True
     opens it as a normal app window for a longer chat session.
@@ -711,12 +833,25 @@ def spawn_chat(prompt: str, window: bool = False) -> bool:
         return False
 
 
-def spawn_terminal(pi_bin: str, prompt: str) -> int:
+def spawn_terminal(gaia_bin: str, ai: dict, prompt: str) -> int:
     terminal = os.environ.get("IVY_TERMINAL", "foot").strip() or "foot"
     os.chdir(os.path.expanduser("~"))
-    argv = [terminal, "-e"] + pi_command(pi_bin, prompt, mode_print=False)
-    os.execvp(argv[0], argv)
-    return 0
+    env = os.environ.copy()
+    key = load_api_key()
+    if key:
+        env["GAIA_API_KEY"] = key
+    bridge_srv = None
+    base_url = ai["base_url"]
+    if needs_openai_bridge(base_url):
+        bridge_srv, port = start_openai_bridge_server(base_url)
+        base_url = f"http://127.0.0.1:{port}/v1"
+    argv = [terminal, "-e"] + gaia_command(gaia_bin, ai, base_url, prompt, mode_print=False)
+    if bridge_srv is None:
+        os.execvpe(argv[0], argv, env)
+        return 0
+    res = subprocess.run(argv, env=env)
+    bridge_srv.shutdown()
+    return res.returncode
 
 
 def prompt_via_dmenu() -> str:
@@ -748,55 +883,50 @@ def clean_prompt(prompt: str) -> str:
 
 
 def print_dry_run(ai: dict, prompt: str) -> int:
-    pi_bin = find_binary("pi") or "pi (not found)"
-    roam_bin = find_binary("pi-roam") or "pi-roam (not found)"
+    gaia_bin = find_binary("gaiacpp") or "gaiacpp (not found)"
     uvx_bin = find_binary("uvx") or "uvx (not found — sudo pacman -S uv)"
-    print("Ivy Pi dry-run (nothing executed)")
-    print(f"provider: {PROVIDER_ID} (FreeAI)")
+    print("Ivy Pamela (GAIA) dry-run (nothing executed)")
+    print(f"provider: {PROVIDER_ID} (OpenAI-compatible)")
     print(f"model: {ai['model']}")
     print(f"base_url: {ai['base_url']}")
-    print(f"api_key: {'set in ~/.config/ivy/ai.json' if ai['has_key'] else 'MISSING — set it in ivy-settings > Pi AI'}")
-    print(f"pi: {pi_bin}")
-    print(f"pi-roam: {roam_bin}")
+    print(f"api_key: {'set in ~/.config/ivy/ai.json' if ai['has_key'] else 'MISSING — set it in ivy-settings > Pamela AI'}")
+    print(f"gaiacpp: {gaia_bin}")
     print(f"arch-mcp ({MCP_SERVER_NAME}): uvx arch-ops-server [{uvx_bin}]")
-    print(f"pi config: {PI_AGENT_DIR}/{{models.json,mcp.json,settings.json,AGENTS.md,skills/ivy-arch-agent/}}")
-    print(f"roam config: {ROAM_SERVER_DIR}/models.json, {ROAM_MACHINE_MCP_PATH}")
+    print(f"gaia mcp config: {GAIA_MCP_PATH}")
+    print(f"gaia skills: {GAIA_HOME_DIR}/skills/ivy-arch-agent/SKILL.md")
     if prompt:
         print(f"prompt: {prompt}")
-        _pi = find_binary("pi") or "pi"
-        print(f"spotlight (default): ivy-pi-chat dark popup messenger (Pi RPC engine)")
+        _gaia = find_binary("gaiacpp") or "gaiacpp"
+        print("spotlight (default): ivy-pi-chat dark popup messenger (gaiacpp --stdio engine)")
         print(f"chat: {find_chat_binary() or 'ivy-pi-chat (not found — make install-user)'}")
-        print(f"terminal command (--terminal): foot -e {' '.join(pi_command(_pi, prompt, False))}")
-        print(f"print command: {' '.join(pi_command(_pi, prompt, True))}")
-        print(f"roam: {roam_url(find_binary('pi-roam')) if find_binary('pi-roam') else 'not installed'}")
+        print(f"terminal command (--terminal): foot -e {' '.join(gaia_command(_gaia, ai, ai['base_url'], prompt, False))}")
+        print(f"print command: {' '.join(gaia_command(_gaia, ai, ai['base_url'], prompt, True))}")
     return 0
 
 
 def print_check(ai: dict) -> int:
     failures = 0
     for name, hint in (
-        ("pi", "curl -fsSL https://pi.dev/install.sh | sh  (or npm i -g --ignore-scripts @earendil-works/pi-coding-agent)"),
+        ("gaiacpp", "curl -fL https://github.com/amd/gaia/releases/latest/download/gaiacpp-linux-x64.tar.gz | tar xz -C ~/.local/bin"),
         ("ivy-pi-chat", "make install-user  (builds tools/ivy-pi-chat.c)"),
         ("ivy-askpass", "make install-user  (builds tools/ivy-askpass.c)"),
         ("uvx", "sudo pacman -S uv"),
-        ("pi-roam", "curl -fsSL https://pi.dev/roam/install.sh | sh  (optional, web UI)"),
     ):
         found = find_chat_binary() if name == "ivy-pi-chat" else find_binary(name)
         print(f"{name}: {found or 'NOT FOUND'}")
         if not found:
             print(f"  install: {hint}")
-            if name not in ("pi-roam",):
-                failures += 1
-    if find_binary("pi"):
+            failures += 1
+    if find_binary("gaiacpp"):
         try:
             res = subprocess.run(
-                [find_binary("pi"), "mcp", "list"],
-                capture_output=True, text=True, timeout=30,
+                [find_binary("gaiacpp"), "--version"],
+                capture_output=True, text=True, timeout=10,
             )
             out = (res.stdout + res.stderr).strip()
-            print(f"pi mcp list: {out.splitlines()[0] if out else '(no output)'}")
+            print(f"gaiacpp --version: {out.splitlines()[0] if out else '(no output)'}")
         except Exception as err:
-            print(f"pi mcp list: error: {err}")
+            print(f"gaiacpp --version: error: {err}")
     print(f"model: {ai['model']} @ {ai['base_url']} (key {'set' if ai['has_key'] else 'missing'})")
     return 1 if failures else 0
 
@@ -805,7 +935,8 @@ def parse_args(argv: list[str]) -> dict:
     opts = {
         "dry_run": False, "in_terminal": False, "prompt_dmenu": False,
         "hex_mode": False, "setup": False, "roam": False, "print": False,
-        "check": False, "terminal": False, "chat": False, "chat_window": False, "parts": [],
+        "check": False, "terminal": False, "chat": False, "chat_window": False,
+        "openai_bridge": None, "parts": [],
     }
     i = 0
     while i < len(argv):
@@ -824,6 +955,11 @@ def parse_args(argv: list[str]) -> dict:
             opts["print"] = True
         elif arg == "--check":
             opts["check"] = True
+        elif arg == "--openai-bridge":
+            if i + 1 >= len(argv):
+                raise SystemExit("ivy-pi: --openai-bridge requires an upstream URL")
+            i += 1
+            opts["openai_bridge"] = argv[i]
         elif arg == "--terminal":
             opts["terminal"] = True
         elif arg == "--chat":
@@ -855,6 +991,9 @@ def parse_args(argv: list[str]) -> dict:
 
 def main() -> int:
     opts = parse_args(sys.argv[1:])
+    if opts["openai_bridge"]:
+        return run_openai_bridge(opts["openai_bridge"])
+
     prompt = opts["prompt"]
     ai = load_ai_config()
 
@@ -873,7 +1012,7 @@ def main() -> int:
             prompt = prompt_via_dmenu()
         else:
             try:
-                prompt = input("Ask Pi: ").strip()
+                prompt = input("Ask Pamela: ").strip()
             except (EOFError, KeyboardInterrupt):
                 return 0
         prompt = clean_prompt(prompt)
@@ -884,7 +1023,7 @@ def main() -> int:
         return open_roam(prompt)
 
     # Default from Spotlight (detached): native graphical messenger
-    # (ivy-pi-chat, Pi as RPC engine). Falls back to the Roam web UI.
+    # (ivy-pi-chat, gaiacpp --stdio as engine).
     detached = not interactive_tty and not opts["in_terminal"] and not opts["print"]
     if opts["chat"] or (detached and not opts["terminal"]):
         ensure_setup(ai)
@@ -893,12 +1032,11 @@ def main() -> int:
         return open_roam(prompt)
 
     ensure_setup(ai)
-    pi_bin = find_binary("pi")
-    if not pi_bin:
+    gaia_bin = find_binary("gaiacpp")
+    if not gaia_bin:
         hint = (
-            "Pi is not installed. Install with:\n"
-            "  curl -fsSL https://pi.dev/install.sh | sh\n"
-            "or: npm install -g --ignore-scripts @earendil-works/pi-coding-agent\n"
+            "gaiacpp is not installed. Install with:\n"
+            "  curl -fL https://github.com/amd/gaia/releases/latest/download/gaiacpp-linux-x64.tar.gz | tar xz -C ~/.local/bin\n"
             "For Arch management also: sudo pacman -S uv"
         )
         if interactive_tty or opts["in_terminal"]:
@@ -908,16 +1046,34 @@ def main() -> int:
         subprocess.run([terminal, "-e", "sh", "-c", f"printf '%s\\n' '{hint}'; exec sh"])
         return 1
 
-    if opts["print"]:
-        res = subprocess.run(pi_command(pi_bin, prompt, mode_print=True))
-        return res.returncode
-    if opts["in_terminal"] or (interactive_tty and not opts["prompt_dmenu"] and not opts["terminal"]):
-        os.chdir(os.path.expanduser("~"))
-        os.execvp(pi_bin, pi_command(pi_bin, prompt, mode_print=False))
-        return 0
     if opts["terminal"]:
-        return spawn_terminal(pi_bin, prompt)
-    # Unreachable for detached launches (handled above); safety net.
+        return spawn_terminal(gaia_bin, ai, prompt)
+
+    env = os.environ.copy()
+    key = load_api_key()
+    if key:
+        env["GAIA_API_KEY"] = key
+    bridge_srv = None
+    base_url = ai["base_url"]
+    if needs_openai_bridge(base_url):
+        bridge_srv, port = start_openai_bridge_server(base_url)
+        base_url = f"http://127.0.0.1:{port}/v1"
+
+    try:
+        if opts["print"]:
+            res = subprocess.run(gaia_command(gaia_bin, ai, base_url, prompt, mode_print=True), env=env)
+            return res.returncode
+        if opts["in_terminal"] or (interactive_tty and not opts["prompt_dmenu"]):
+            os.chdir(os.path.expanduser("~"))
+            cmd = gaia_command(gaia_bin, ai, base_url, prompt, mode_print=False)
+            if bridge_srv is None:
+                os.execvpe(gaia_bin, cmd, env)
+                return 0
+            res = subprocess.run(cmd, env=env)
+            return res.returncode
+    finally:
+        if bridge_srv is not None:
+            bridge_srv.shutdown()
     return open_roam(prompt)
 
 
