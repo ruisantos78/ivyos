@@ -27,6 +27,10 @@ if [ -z "${SUDO_ASKPASS:-}" ]; then
 fi
 
 export IVY_ASKPASS_CMD="sudo $*"
+if [ "$*" = "-v" ] && command -v ps >/dev/null 2>&1; then
+    PARENT_CMD="$(ps -o args= -p "$PPID" 2>/dev/null || true)"
+    [ -n "$PARENT_CMD" ] && export IVY_ASKPASS_CMD="$PARENT_CMD"
+fi
 
 for arg in "$@"; do
     case "$arg" in

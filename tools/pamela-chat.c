@@ -101,6 +101,8 @@ static const char *APP_CSS =
     "  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px;"
     "  padding: 6px 14px; }"
     ".ask-btn:hover { background: rgba(255, 255, 255, 0.18); }"
+    ".ask-btn:focus, .ask-btn-primary:focus, .ask-btn-cancel:focus {"
+    "  box-shadow: 0 0 0 2px #7ee2a0; }"
     ".ask-btn-primary { background: #1B5E34; color: #ffffff;"
     "  border: none; border-radius: 10px; padding: 6px 14px; font-weight: bold; }"
     ".ask-btn-primary:hover { background: #227340; }"
@@ -816,6 +818,7 @@ static void finalize_ask(AskCtx *ctx, const char *summary) {
     gtk_widget_show(ctx->result_lbl);
     set_status(ctx->app, "Pamela trabalhando…");
     scroll_bottom(ctx->app);
+    if (ctx->app->composer) gtk_widget_grab_focus(ctx->app->composer);
 }
 
 static void on_ask_option_clicked(GtkButton *btn, gpointer data) {
@@ -921,6 +924,7 @@ static void handle_needs_confirmation(ChatApp *app, JsonObject *root) {
     gtk_widget_hide(result_lbl);
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *first_btn = NULL;
     const char *decisions[3] = {"allow", (always_scope && *always_scope) ? "always" : NULL, "deny"};
     const char *labels[3] = {"Allow", "Always", "Deny"};
     const char *classes[3] = {"ask-btn-primary", "ask-btn", "ask-btn-cancel"};
@@ -937,10 +941,12 @@ static void handle_needs_confirmation(ChatApp *app, JsonObject *root) {
         ctx->result_lbl = result_lbl;
         g_signal_connect(btn, "clicked", G_CALLBACK(on_ask_option_clicked), ctx);
         gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+        if (!first_btn) first_btn = btn;
     }
     gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
     gtk_widget_show_all(card);
     gtk_widget_hide(result_lbl);
+    if (first_btn) gtk_widget_grab_focus(first_btn);
     set_status(app, "Waiting for approval…");
     scroll_bottom(app);
 }
