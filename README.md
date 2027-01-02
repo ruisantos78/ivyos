@@ -306,17 +306,6 @@ orphaned events, unless the client requests `keyboard_shortcuts_inhibit`.
 
 ---
 
-## Roadmap
-
-1. **XWayland** (`xwayland` Cargo feature already stubbed) for legacy X11 apps.
-2. `ext-workspace-v1` protocol so Waybar can display Space indicators.
-3. Custom bar / visual App Switcher (`Cmd+Tab` with icons) and searchable
-   multi-Space Mission Control.
-4. Full multi-output support (independent Spaces per monitor).
-5. Dock/bar app icons and per-app Exposé (`Cmd+↓`).
-
----
-
 ## Troubleshooting (Intel HD 4000)
 
 - **Black screen on TTY:** test with `IVY_DISABLE_DIRECT_SCANOUT=1` to isolate
