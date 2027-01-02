@@ -1,5 +1,12 @@
 # Ivy OS — macOS-Style Wayland Compositor for MacBooks
 
+[![Rust](https://img.shields.io/badge/Rust-2021-orange.svg?logo=rust)](https://www.rust-lang.org/)
+[![Smithay](https://img.shields.io/badge/Smithay-0.7.1-1B5E34.svg)](https://github.com/Smithay/smithay)
+[![Wayland](https://img.shields.io/badge/Wayland-KMS%2FDRM-blue.svg)](https://wayland.freedesktop.org/)
+[![Platform](https://img.shields.io/badge/Arch%20Linux-x86__64-1793D1.svg?logo=archlinux)](https://archlinux.org/)
+[![Pamela AI](https://img.shields.io/badge/Pamela-AMD%20GAIA-D35400.svg)](https://github.com/amd/gaia)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Ivy OS** is a fullscreen-only Wayland compositor written in **Rust** on top of
 [**Smithay 0.7**](https://github.com/Smithay/smithay) (`tty-udev` KMS/DRM +
 libinput + libseat). Developed on an **Ivy Bridge** CPU, it is focused on
@@ -13,10 +20,10 @@ the app *is* the desktop.
 The visual shell combines **Waybar** (top menu bar with macOS-style autohide),
 **Spotlight** (Walker + Elephant / fuzzel), native GTK3/layer-shell
 companion apps (including **Settings**), the official wallpaper (`branding/`),
-and **Pi** (Ivy's Arch Linux agent assistant, powered by the
-[Pi coding agent](https://pi.dev/) + [Pi Roam](https://pi.dev/roam) +
-[arch-mcp](https://github.com/nihalxkumar/arch-mcp) on FreeAI models;
-"Pamela" survives only as the robin mascot name and `pamela`/`pam` aliases).
+and **Pamela** (Ivy's Arch Linux agent assistant, powered by
+[**AMD GAIA (`gaiacpp`)**](https://github.com/amd/gaia) +
+[arch-mcp](https://github.com/nihalxkumar/arch-mcp) on OpenAI-compatible
+models such as FreeAI).
 
 ---
 
