@@ -278,6 +278,144 @@ def run_openai_bridge(upstream_url: str) -> int:
     return 0
 
 
+def thinking_message() -> str:
+    lang = (
+        os.environ.get("LC_ALL")
+        or os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANG")
+        or "en"
+    ).lower()
+    if lang.startswith("pt"):
+        return "Deixe-me pensar no assunto…"
+    if lang.startswith("es"):
+        return "Déjame pensar en ello…"
+    if lang.startswith("fr"):
+        return "Laissez-moi y réfléchir…"
+    if lang.startswith("de"):
+        return "Lass mich darüber nachdenken…"
+    return "Let me think about that…"
+
+
+def run_stdio_oneshot(gaia_bin: str, ai: dict, base_url: str, prompt: str, env: dict) -> int:
+    print(thinking_message(), flush=True)
+    cmd = [
+        gaia_bin,
+        "--stdio",
+        "--stdio-questions",
+        "--base-url", base_url,
+        "-m", ai["model"],
+        "--ctx-size", "32768",
+        "--max-tokens", "8192",
+        "--native-tools", "always",
+        "--no-memory",
+        "--no-documents",
+        "--no-vision",
+        "--no-image-generation",
+        "--no-step-list",
+        "--allow-dir", os.path.expanduser("~"),
+    ]
+    if ai["has_key"]:
+        cmd.extend(["--api-key-env", "GAIA_API_KEY"])
+    if os.path.isfile(GAIA_MCP_PATH):
+        cmd.extend(["--mcp-config", GAIA_MCP_PATH])
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(json.dumps({"gaia_query": prompt}) + "\n")
+    proc.stdin.flush()
+
+    streamed = False
+    ended_with_nl = True
+    rc = 0
+    try:
+        for raw in proc.stdout:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                ev = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            etype = ev.get("type")
+            if etype == "token":
+                delta = ev.get("delta") or ""
+                if delta:
+                    if not streamed:
+                        print()
+                    sys.stdout.write(delta)
+                    sys.stdout.flush()
+                    streamed = True
+                    ended_with_nl = delta.endswith("\n")
+            elif etype == "needs_confirmation":
+                if streamed and not ended_with_nl:
+                    print()
+                    ended_with_nl = True
+                summary = ev.get("summary") or ev.get("action") or "tool"
+                cid = ev.get("confirm_id") or ""
+                has_always = bool(ev.get("always_scope"))
+                opts_txt = "[y/N/a]" if has_always else "[y/N]"
+                try:
+                    ans = input(f"\nApprove {summary}? {opts_txt} ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    ans = "n"
+                dec = "always" if (has_always and ans in ("a", "always")) else (
+                    "allow" if ans in ("y", "yes", "s", "sim") else "deny"
+                )
+                proc.stdin.write(json.dumps({
+                    "gaia_control": "tool_decision",
+                    "decision": dec,
+                    "confirm_id": cid,
+                }) + "\n")
+                proc.stdin.flush()
+            elif etype == "needs_input":
+                if streamed and not ended_with_nl:
+                    print()
+                    ended_with_nl = True
+                q = ev.get("question") or "Question:"
+                rid = ev.get("request_id") or ""
+                try:
+                    ans = input(f"\n{q} ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    ans = None
+                proc.stdin.write(json.dumps({
+                    "gaia_control": "question_answer",
+                    "request_id": rid,
+                    "value": ans,
+                }) + "\n")
+                proc.stdin.flush()
+            elif etype == "final":
+                answer = ev.get("answer") or ""
+                if not streamed and answer:
+                    print(f"\n{answer}")
+                    ended_with_nl = True
+                elif streamed and not ended_with_nl:
+                    print()
+                    ended_with_nl = True
+                if ev.get("failed"):
+                    rc = 1
+                break
+            elif etype == "error":
+                detail = ev.get("detail") or "Error"
+                print(f"\n{detail}", file=sys.stderr)
+                rc = 1
+                break
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        proc.wait()
+    return rc
+
+
 def gaia_command(gaia_bin: str, ai: dict, base_url: str, prompt: str, mode_print: bool) -> list[str]:
     cmd = [
         gaia_bin,
@@ -556,9 +694,8 @@ def main() -> int:
         base_url = f"http://127.0.0.1:{port}/v1"
 
     try:
-        if opts["print"]:
-            res = subprocess.run(gaia_command(gaia_bin, ai, base_url, prompt, mode_print=True), env=env)
-            return res.returncode
+        if opts["print"] or (opts["in_terminal"] and prompt):
+            return run_stdio_oneshot(gaia_bin, ai, base_url, prompt, env)
         if opts["in_terminal"] or (interactive_tty and not opts["prompt_dmenu"]):
             os.chdir(os.path.expanduser("~"))
             cmd = gaia_command(gaia_bin, ai, base_url, prompt, mode_print=False)
