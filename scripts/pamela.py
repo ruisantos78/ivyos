@@ -297,10 +297,8 @@ def gaia_command(gaia_bin: str, ai: dict, base_url: str, prompt: str, mode_print
         cmd.extend(["--api-key-env", "GAIA_API_KEY"])
     if os.path.isfile(GAIA_MCP_PATH):
         cmd.extend(["--mcp-config", GAIA_MCP_PATH])
-    if mode_print:
+    if mode_print or prompt:
         cmd.extend(["-p", prompt] if prompt else ["-p"])
-    elif prompt:
-        cmd.append(prompt)
     return cmd
 
 
