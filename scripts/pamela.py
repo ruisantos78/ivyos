@@ -370,7 +370,7 @@ def prompt_via_dmenu() -> str:
 
 def clean_prompt(prompt: str) -> str:
     prompt = prompt.strip()
-    for prefix in ("@pamela", "@pi", "pamela", "$"):
+    for prefix in ("@pamela", "@pi", "pamela,", "pamela", "pam,", "$"):
         if prompt.lower().startswith(prefix):
             rest = prompt[len(prefix) :]
             if rest == "" or rest[0].isspace():
@@ -484,7 +484,7 @@ def parse_args(argv: list[str]) -> dict:
 
 
 def main() -> int:
-    invoked_as_pam = os.path.basename(sys.argv[0]) == "pam"
+    invoked_as_pam = os.path.basename(sys.argv[0]) in ("pam", "pam,")
     opts = parse_args(sys.argv[1:])
     if opts["openai_bridge"]:
         return run_openai_bridge(opts["openai_bridge"])

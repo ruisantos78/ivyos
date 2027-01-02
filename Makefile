@@ -80,6 +80,8 @@ install-user: apps
 		install -m755 scripts/pamela.py $(LOCAL_BIN)/pamela; \
 		echo "ln -sf pamela $(LOCAL_BIN)/pam"; \
 		ln -sf pamela "$(LOCAL_BIN)/pam"; \
+		echo "ln -sf pamela $(LOCAL_BIN)/pam,"; \
+		ln -sf pamela "$(LOCAL_BIN)/pam,"; \
 		echo "install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md $(HOME)/.local/share/ivy/gaia/skills/ivy-arch-agent/SKILL.md"; \
 		install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md "$(HOME)/.local/share/ivy/gaia/skills/ivy-arch-agent/SKILL.md"; \
 		install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(HOME)/.local/share/ivy/bin/sudo"; \
@@ -124,6 +126,8 @@ update: install-user
 		$(SUDO) install -m755 scripts/pamela.py "$(OPT_DIR)/pamela"; \
 		echo "$(SUDO) ln -sf pamela $(OPT_DIR)/pam"; \
 		$(SUDO) ln -sf pamela "$(OPT_DIR)/pam"; \
+		echo "$(SUDO) ln -sf pamela $(OPT_DIR)/pam,"; \
+		$(SUDO) ln -sf pamela "$(OPT_DIR)/pam,"; \
 		echo "$(SUDO) install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md $(OPT_DIR)/gaia/skills/ivy-arch-agent/SKILL.md"; \
 		$(SUDO) install -Dm644 gaia/skills/ivy-arch-agent/SKILL.md "$(OPT_DIR)/gaia/skills/ivy-arch-agent/SKILL.md"; \
 		$(SUDO) install -Dm755 scripts/ivy-sudo-askpass-shim.sh "$(OPT_DIR)/bin/sudo"; \
