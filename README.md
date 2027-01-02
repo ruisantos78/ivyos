@@ -306,20 +306,6 @@ orphaned events, unless the client requests `keyboard_shortcuts_inhibit`.
 
 ---
 
-## Troubleshooting (Intel HD 4000)
-
-- **Black screen on TTY:** test with `IVY_DISABLE_DIRECT_SCANOUT=1` to isolate
-  direct scanout; inspect `journalctl` and `dmesg`.
-- **Permission denied on `/dev/dri/card*`:** run
-  `sudo usermod -aG video,input,seat "$USER"` and log in again.
-- **Trackpad gestures not firing:** verify `libinput list-devices` lists the
-  Apple Internal Trackpad with `Gesture` capability and that `seatd`/logind is
-  active.
-- **No audio or volume controls:** confirm
-  `systemctl --user status pipewire pipewire-pulse wireplumber` is active.
-
----
-
 ## Acknowledgments & Third-Party Licenses
 
 Ivy OS builds on the following open-source projects and tools, in respect to
