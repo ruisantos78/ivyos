@@ -106,7 +106,7 @@ fn is_media_key(raw: u32) -> Option<KeyAction> {
 
 /// Cmd+Esc: abre o popup da Pamela (chat nativo, Pi como engine via RPC).
 const PAMELA_CHAT_CMD: &str =
-    "command -v ivy-pi-chat >/dev/null 2>&1 && ivy-pi-chat || $HOME/.local/bin/ivy-pi-chat";
+    "command -v pamela-chat >/dev/null 2>&1 && pamela-chat || $HOME/.local/bin/pamela-chat";
 
 fn match_macos_edit_shortcut(
     modifiers: ModifiersState,

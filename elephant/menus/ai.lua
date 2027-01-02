@@ -51,7 +51,7 @@ end
 
 local function launch_ivy_pi(args_str)
     os.execute(
-        "sh -c 'bin=$(command -v ivy-pi || printf %s \"$HOME/.local/bin/ivy-pi\"); "
+        "sh -c 'bin=$(command -v pamela || printf %s \"$HOME/.local/bin/pamela\"); "
         .. "exec \"$bin\" "
         .. args_str
         .. "' >/dev/null 2>&1 &"

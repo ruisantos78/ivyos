@@ -1,17 +1,17 @@
-/* Ivy Pi Chat — graphical messenger UI for the Pamela assistant (GAIA engine).
+/* Pamela Chat — graphical messenger UI for the Pamela assistant (GAIA engine).
  *
  * GAIA (`gaiacpp --stdio`) runs as a long-lived JSON Lines subprocess
  * using the configured OpenAI-compatible provider (FreeAI by default) and
- * the arch-linux MCP server configured by `ivy-pi --setup`; this window
+ * the arch-linux MCP server configured by `pamela --setup`; this window
  * is the messenger-style front-end: bubbles for user/assistant turns (with
  * Markdown + fenced code block rendering), tool cards for MCP/bash
  * executions, inline approval/question cards for `needs_confirmation` and
  * `needs_input`, and a composer at the bottom.
  *
- * Launched by Spotlight (`$ <request>`, ivy-pi default flow) or directly:
- *   ivy-pi-chat [prompt...]   (prompt is auto-sent)
- *   ivy-pi-chat --hex <hex>   (Spotlight/elephant encoding)
- *   ivy-pi-chat --window      (normal app window instead of Overlay popup)
+ * Launched by Spotlight (`$ <request>`, pamela default flow) or directly:
+ *   pamela-chat [prompt...]   (prompt is auto-sent)
+ *   pamela-chat --hex <hex>   (Spotlight/elephant encoding)
+ *   pamela-chat --window      (normal app window instead of Overlay popup)
  */
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
@@ -1118,14 +1118,14 @@ static void ensure_gaia_setup(void) {
     gboolean exists = g_file_test(mcp, G_FILE_TEST_IS_REGULAR);
     g_free(mcp);
     if (exists) return;
-    char *ivy_pi = find_program("ivy-pi");
-    if (!ivy_pi) return;
-    gchar *argv[] = {ivy_pi, "--setup", NULL};
+    char *pamela = find_program("pamela");
+    if (!pamela) return;
+    gchar *argv[] = {pamela, "--setup", NULL};
     int status = 0;
     g_spawn_sync(NULL, argv, NULL,
                  G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &status, NULL);
-    g_free(ivy_pi);
+    g_free(pamela);
 }
 
 static void load_ai_config_c(char **out_url, char **out_model, char **out_key) {
@@ -1200,19 +1200,19 @@ static gboolean needs_openai_bridge(const char *url) {
 }
 
 static char *start_openai_bridge(ChatApp *app, const char *upstream_url) {
-    char *ivy_pi = find_program("ivy-pi");
-    if (!ivy_pi) return NULL;
+    char *pamela = find_program("pamela");
+    if (!pamela) return NULL;
     int out_fd = -1;
-    gchar *argv[] = {ivy_pi, "--openai-bridge", (gchar *)upstream_url, NULL};
+    gchar *argv[] = {pamela, "--openai-bridge", (gchar *)upstream_url, NULL};
     GError *err = NULL;
     if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
                                   NULL, NULL, &app->bridge_pid,
                                   NULL, &out_fd, NULL, &err)) {
         if (err) g_error_free(err);
-        g_free(ivy_pi);
+        g_free(pamela);
         return NULL;
     }
-    g_free(ivy_pi);
+    g_free(pamela);
     FILE *f = fdopen(out_fd, "r");
     if (!f) return NULL;
     char buf[256];
@@ -1461,7 +1461,7 @@ static void build_ui(ChatApp *app) {
         if (visual) gtk_widget_set_visual(window, visual);
         gtk_layer_init_for_window(GTK_WINDOW(window));
         gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_OVERLAY);
-        gtk_layer_set_namespace(GTK_WINDOW(window), "ivy-pi-chat");
+        gtk_layer_set_namespace(GTK_WINDOW(window), "pamela-chat");
         gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
         gtk_layer_set_exclusive_zone(GTK_WINDOW(window), -1);
         gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
@@ -1636,7 +1636,7 @@ static char *parse_prompt_argv(int argc, char **argv, gboolean *popup_mode) {
 }
 
 int main(int argc, char **argv) {
-    g_set_prgname("ivy-pi-chat");
+    g_set_prgname("pamela-chat");
     g_set_application_name("Pamela");
     gtk_init(&argc, &argv);
 

@@ -2727,11 +2727,11 @@ static void on_ai_test_done(GObject *source, GAsyncResult *res, gpointer user_da
     g_free(err_s);
 }
 
-static char *ivy_pi_binary(void) {
-    char *local = g_build_filename(g_get_home_dir(), ".local", "bin", "ivy-pi", NULL);
+static char *pamela_binary(void) {
+    char *local = g_build_filename(g_get_home_dir(), ".local", "bin", "pamela", NULL);
     if (access(local, X_OK) == 0) return local;
     g_free(local);
-    return g_strdup("ivy-pi");
+    return g_strdup("pamela");
 }
 
 static void run_ivy_pi_async(SettingsApp *app, GtkWidget *btn, const char *busy_label,
@@ -2740,11 +2740,11 @@ static void run_ivy_pi_async(SettingsApp *app, GtkWidget *btn, const char *busy_
     if (app->btn_ai_setup) gtk_widget_set_sensitive(app->btn_ai_setup, FALSE);
     gtk_button_set_label(GTK_BUTTON(btn), busy_label);
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->ai_test_text));
-    char *running = g_strdup_printf("Running ivy-pi %s...", what);
+    char *running = g_strdup_printf("Running pamela %s...", what);
     gtk_text_buffer_set_text(buf, running, -1);
     g_free(running);
 
-    char *bin = ivy_pi_binary();
+    char *bin = pamela_binary();
     GError *err = NULL;
     GSubprocess *proc = g_subprocess_new(
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
@@ -2752,7 +2752,7 @@ static void run_ivy_pi_async(SettingsApp *app, GtkWidget *btn, const char *busy_
     g_free(bin);
 
     if (!proc) {
-        gtk_text_buffer_set_text(buf, err ? err->message : "Failed to run ivy-pi", -1);
+        gtk_text_buffer_set_text(buf, err ? err->message : "Failed to run pamela", -1);
         if (err) g_error_free(err);
         gtk_widget_set_sensitive(app->btn_ai_test, TRUE);
         gtk_button_set_label(GTK_BUTTON(app->btn_ai_test), "Test Pamela (--check)");

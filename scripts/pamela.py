@@ -7,8 +7,8 @@ Uses AMD GAIA (`gaiacpp`) as the native C++ agent engine:
 - System management: the Arch Linux MCP server (`uvx --with 'mcp<2' arch-ops-server`)
   registered in ~/.config/ivy/gaia/mcp.json, plus the `ivy-arch-agent` skill
   installed in ~/.gaia/skills/ivy-arch-agent/SKILL.md.
-- Messenger-style UI (default from Spotlight): the native `ivy-pi-chat`
-  popup (tools/ivy-pi-chat.c, GTK3 layer-shell Overlay with the dark
+- Messenger-style UI (default from Spotlight): the native `pamela-chat`
+  popup (tools/pamela-chat.c, GTK3 layer-shell Overlay with the dark
   Spotlight theme), spawning `gaiacpp --stdio --stdio-questions` inside it.
 
 Credentials stay in ~/.config/ivy/ai.json (mode 0600, written by
@@ -305,16 +305,16 @@ def gaia_command(gaia_bin: str, ai: dict, base_url: str, prompt: str, mode_print
 
 
 def find_chat_binary() -> str | None:
-    found = find_binary("ivy-pi-chat")
+    found = find_binary("pamela-chat")
     if found:
         return found
     script_dir = os.path.dirname(os.path.realpath(__file__))
-    repo_build = os.path.normpath(os.path.join(script_dir, "..", "target", "release", "ivy-pi-chat"))
+    repo_build = os.path.normpath(os.path.join(script_dir, "..", "target", "release", "pamela-chat"))
     return repo_build if os.path.isfile(repo_build) and os.access(repo_build, os.X_OK) else None
 
 
 def spawn_chat(prompt: str, window: bool = False) -> bool:
-    """Launch the native graphical messenger (ivy-pi-chat.c) detached, GAIA (--stdio) inside it."""
+    """Launch the native graphical messenger (pamela-chat.c) detached, GAIA (--stdio) inside it."""
     chat = find_chat_binary()
     if not chat:
         return False
@@ -393,8 +393,8 @@ def print_dry_run(ai: dict, prompt: str) -> int:
     if prompt:
         print(f"prompt: {prompt}")
         _gaia = find_binary("gaiacpp") or "gaiacpp"
-        print("spotlight (default): ivy-pi-chat dark popup messenger (gaiacpp --stdio engine)")
-        print(f"chat: {find_chat_binary() or 'ivy-pi-chat (not found — make install-user)'}")
+        print("spotlight (default): pamela-chat dark popup messenger (gaiacpp --stdio engine)")
+        print(f"chat: {find_chat_binary() or 'pamela-chat (not found — make install-user)'}")
         print(f"terminal command (--terminal): foot -e {' '.join(gaia_command(_gaia, ai, ai['base_url'], prompt, False))}")
         print(f"print command: {' '.join(gaia_command(_gaia, ai, ai['base_url'], prompt, True))}")
     return 0
@@ -404,11 +404,11 @@ def print_check(ai: dict) -> int:
     failures = 0
     for name, hint in (
         ("gaiacpp", "curl -fL https://github.com/amd/gaia/releases/latest/download/gaiacpp-linux-x64.tar.gz | tar xz -C ~/.local/bin"),
-        ("ivy-pi-chat", "make install-user  (builds tools/ivy-pi-chat.c)"),
+        ("pamela-chat", "make install-user  (builds tools/pamela-chat.c)"),
         ("ivy-askpass", "make install-user  (builds tools/ivy-askpass.c)"),
         ("uvx", "sudo pacman -S uv"),
     ):
-        found = find_chat_binary() if name == "ivy-pi-chat" else find_binary(name)
+        found = find_chat_binary() if name == "pamela-chat" else find_binary(name)
         print(f"{name}: {found or 'NOT FOUND'}")
         if not found:
             print(f"  install: {hint}")
@@ -451,7 +451,7 @@ def parse_args(argv: list[str]) -> dict:
             opts["check"] = True
         elif arg == "--openai-bridge":
             if i + 1 >= len(argv):
-                raise SystemExit("ivy-pi: --openai-bridge requires an upstream URL")
+                raise SystemExit("pamela: --openai-bridge requires an upstream URL")
             i += 1
             opts["openai_bridge"] = argv[i]
         elif arg == "--terminal":
@@ -464,12 +464,12 @@ def parse_args(argv: list[str]) -> dict:
         elif arg == "--hex":
             opts["hex_mode"] = True
             if i + 1 >= len(argv):
-                raise SystemExit("ivy-pi: --hex requires an argument")
+                raise SystemExit("pamela: --hex requires an argument")
             i += 1
             opts["parts"].append(argv[i])
         elif arg in ("-h", "--help"):
             print(__doc__)
-            print("usage: ivy-pi [--setup|--check|--chat|--chat-window|--terminal|--print|-p] [--dry-run] [prompt...]")
+            print("usage: pamela [--setup|--check|--chat|--chat-window|--terminal|--print|-p] [--dry-run] [prompt...]")
             raise SystemExit(0)
         else:
             opts["parts"].append(arg)
@@ -514,13 +514,13 @@ def main() -> int:
         return 0
 
     # Default from Spotlight (detached): native graphical messenger
-    # (ivy-pi-chat, gaiacpp --stdio as engine).
+    # (pamela-chat, gaiacpp --stdio as engine).
     detached = not interactive_tty and not opts["in_terminal"] and not opts["print"]
     if opts["chat"] or (detached and not opts["terminal"]):
         ensure_setup(ai)
         if spawn_chat(prompt, window=opts["chat_window"]):
             return 0
-        print("ivy-pi-chat is not installed (run make install-user)", file=sys.stderr)
+        print("pamela-chat is not installed (run make install-user)", file=sys.stderr)
         return 1
 
     ensure_setup(ai)

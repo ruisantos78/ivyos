@@ -12,7 +12,7 @@
 #      walker-bin (fallback: walker) for Spotlight + Pi AI
 #   2b. Pamela AI engine: gaiacpp native binary into ~/.local/bin/gaiacpp;
 #      arch-mcp runs via uvx (pacman step 1). After configs (step 7),
-#      `ivy-pi --setup` writes ~/.config/ivy/gaia/mcp.json and ~/.gaia/skills/.
+#      `pamela --setup` writes ~/.config/ivy/gaia/mcp.json and ~/.gaia/skills/.
 #   3. usermod -aG video,input,seat,audio "$USER"
 #   4. systemctl enable --now seatd NetworkManager bluetooth
 #      systemctl --user enable --now pipewire pipewire-pulse wireplumber
@@ -92,7 +92,7 @@ Options:
   --overwrite-config   Overwrite existing config files (backs them up to *.bak.<timestamp>)
   --skip-pacman        Skip the official pacman install/upgrade step
   --skip-aur           Skip installing Walker + Elephant from the AUR
-  --skip-ai            Skip installing gaiacpp and running ivy-pi --setup
+  --skip-ai            Skip installing gaiacpp and running pamela --setup
   --skip-groups        Skip adding the user to video,input,seat,audio
   --skip-services      Skip enabling seatd/NetworkManager/bluetooth/PipeWire
   --skip-build         Clone/update only; do not run `make update-all` or symlink `ivy`
@@ -496,12 +496,12 @@ copy_config "$INSTALL_DIR/elephant/menus/ai.lua"  "$HOME/.config/elephant/menus/
 
 # ------------------------------------------------------------- 8. Pamela setup
 if [ "$SKIP_PI" -eq 1 ] || [ "$SKIP_BUILD" -eq 1 ]; then
-  warn "skipping ivy-pi --setup (--skip-ai or --skip-build)"
-elif [ -x "$HOME/.local/bin/ivy-pi" ]; then
-  log "Writing Pamela (GAIA) configs (arch-mcp + ivy-arch-agent skill; ivy-pi --setup)..."
-  run_warn 0 "$HOME/.local/bin/ivy-pi" --setup
+  warn "skipping pamela --setup (--skip-ai or --skip-build)"
+elif [ -x "$HOME/.local/bin/pamela" ]; then
+  log "Writing Pamela (GAIA) configs (arch-mcp + ivy-arch-agent skill; pamela --setup)..."
+  run_warn 0 "$HOME/.local/bin/pamela" --setup
 else
-  warn "ivy-pi not found at ~/.local/bin/ivy-pi; run 'make install-user && ivy-pi --setup' afterwards"
+  warn "pamela not found at ~/.local/bin/pamela; run 'make install-user && pamela --setup' afterwards"
 fi
 
 # ------------------------------------------------------------------- done
@@ -520,6 +520,6 @@ cat <<EOF
      ~/.config/elephant/ (existing files were preserved; re-run with
      --overwrite-config to reset them to the shipped defaults)
   4. Pamela AI (Spotlight \$ / Cmd+Esc): set your API key in
-     ivy-settings > Pamela AI, then verify with:  ivy-pi --check
+     ivy-settings > Pamela AI, then verify with:  pamela --check
      (gaiacpp was installed into ~/.local/bin; arch-mcp via uvx)
 EOF
