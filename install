@@ -519,7 +519,7 @@ cat <<EOF
   3. Configs: ~/.config/ivy/config.toml, ~/.config/walker/config.toml,
      ~/.config/elephant/ (existing files were preserved; re-run with
      --overwrite-config to reset them to the shipped defaults)
-  4. Pamela AI (Spotlight \$ / Cmd+Esc): set your API key in
-     ivy-settings > Pamela AI, then verify with:  pamela --check
+  4. Pamela AI (Spotlight \$ / Cmd+Esc, or 'pam' / 'pam,' in terminal): set your
+     API key in ivy-settings > Pamela AI, then verify with:  pamela --check
      (gaiacpp was installed into ~/.local/bin; arch-mcp via uvx)
 EOF
