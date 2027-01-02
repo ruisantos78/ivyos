@@ -2,7 +2,7 @@
 Type=Application
 Name=Pamela
 Comment=Chat with Pamela
-Exec=ivy-pi-chat
+Exec=pamela-chat
 Icon=system-search
 Categories=Utility;
 Terminal=false

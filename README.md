@@ -1,5 +1,12 @@
 # Ivy OS — macOS-Style Wayland Compositor for MacBooks
 
+[![Rust](https://img.shields.io/badge/Rust-2021-orange.svg?logo=rust)](https://www.rust-lang.org/)
+[![Smithay](https://img.shields.io/badge/Smithay-0.7.1-1B5E34.svg)](https://github.com/Smithay/smithay)
+[![Wayland](https://img.shields.io/badge/Wayland-KMS%2FDRM-blue.svg)](https://wayland.freedesktop.org/)
+[![Platform](https://img.shields.io/badge/Arch%20Linux-x86__64-1793D1.svg?logo=archlinux)](https://archlinux.org/)
+[![Pamela AI](https://img.shields.io/badge/Pamela-AMD%20GAIA-D35400.svg)](https://github.com/amd/gaia)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Ivy OS** is a fullscreen-only Wayland compositor written in **Rust** on top of
 [**Smithay 0.7**](https://github.com/Smithay/smithay) (`tty-udev` KMS/DRM +
 libinput + libseat). Developed on an **Ivy Bridge** CPU, it is focused on
@@ -13,10 +20,10 @@ the app *is* the desktop.
 The visual shell combines **Waybar** (top menu bar with macOS-style autohide),
 **Spotlight** (Walker + Elephant / fuzzel), native GTK3/layer-shell
 companion apps (including **Settings**), the official wallpaper (`branding/`),
-and **Pi** (Ivy's Arch Linux agent assistant, powered by the
-[Pi coding agent](https://pi.dev/) + [Pi Roam](https://pi.dev/roam) +
-[arch-mcp](https://github.com/nihalxkumar/arch-mcp) on FreeAI models;
-"Pamela" survives only as the robin mascot name and `pamela`/`pam` aliases).
+and **Pamela** (Ivy's Arch Linux agent assistant, powered by
+[**AMD GAIA (`gaiacpp`)**](https://github.com/amd/gaia) +
+[arch-mcp](https://github.com/nihalxkumar/arch-mcp) on OpenAI-compatible
+models such as FreeAI).
 
 ---
 
@@ -193,7 +200,7 @@ Settings panes (9 sections):
 | **Keyboard** | XKB layout/variant, options (Caps→Ctrl, Alt/Super swap), repeat rate and delay |
 | **Trackpad** | Tap-to-click, natural scrolling, clickfinger, middle-click emulation, disable-while-typing, pointer speed |
 | **Apps & Startup** | Default terminal/launcher/control center, autostart list, and desktop app visibility |
-| **Pi AI** | FreeAI base URL, API key (`~/.config/ivy/ai.json`, mode `0600`), model, skills, and Pi dry-run (`ivy-pi --setup/--check`) |
+| **Pamela AI** | Base URL, API key (`~/.config/ivy/ai.json`, mode `0600`), model, skills, and GAIA check (`pamela --setup/--check`) |
 | **General** | About/system info (kernel, CPU, RAM), reload Waybar/config, quit, restart, and shutdown |
 
 ### All Companion Apps & Scripts
@@ -211,38 +218,39 @@ Settings panes (9 sections):
 | `scripts/ivy-launch.sh` | `ivy-launch` / `/opt/ivy/ivy.sh` | Session wrapper (starts PipeWire, exports `IVY_WALLPAPER`, execs `ivy`) |
 | `scripts/ivy-setup-boot.sh` | `make install-boot` | Optional installer/uninstaller for silent boot, Plymouth `ivy` splash, and `greetd` on TTY1 |
 | `scripts/ivy-spotlight.sh` | `ivy-spotlight` | Spotlight launcher (`IVY_SPOTLIGHT=walker|fuzzel`, auto order: **Walker + Elephant** → **fuzzel**) |
-| `scripts/ivy-pi.py` | `ivy-pi` (aliases `ivy-ai` shim, `pamela`, `pam`) | **Pi**, Arch Linux agent: Pi CLI + FreeAI models (`~/.pi/agent/models.json`) + `arch-linux` MCP (`uvx arch-ops-server`) + Pi Roam web UI |
-| `pi/AGENTS.md`, `pi/skills/ivy-arch-agent/SKILL.md` | `~/.pi/agent/AGENTS.md`, `~/.pi/agent/skills/ivy-arch-agent/` (via `ivy-pi --setup`) | Pi global instructions and the Arch-management skill (Wiki/AUR research, secure install, safe updates) |
+| `scripts/pamela.py` | `pamela` (symlinks `pam`, `pam,`) | **Pamela**, Arch Linux agent powered by **AMD GAIA (`gaiacpp`)** + OpenAI-compatible models + `arch-linux` MCP (`uvx arch-ops-server`); `pam` / `pam,` open terminal chat |
+| `tools/pamela-chat.c` | `pamela-chat` | Native dark GTK3 layer-shell popup messenger (`gaiacpp --stdio`) with macOS green maximize-to-Space dot |
+| `gaia/skills/ivy-arch-agent/SKILL.md` | `~/.gaia/skills/ivy-arch-agent/` (via `pamela --setup`) | Arch-management skill (Wiki/AUR research, secure install, safe updates) |
 
-Reference configs for **Walker + Elephant + Pi** live in
+Reference configs for **Walker + Elephant + Pamela** live in
 `walker/config.toml`, `elephant/elephant.toml`, and `elephant/menus/ai.lua`:
 press `Enter` on **Ask Pamela** or type `@pamela <request>` / `$ <request>`
 to open the **Pamela chat popup** — a native dark messenger window
-(`tools/ivy-pi-chat.c`, GTK3 layer-shell Overlay over the current screen,
-like Spotlight; Esc closes it) with Pi as the engine underneath
-(`pi --mode rpc`, FreeAI models, `arch-linux` MCP tools rendered as tool
+(`tools/pamela-chat.c`, GTK3 layer-shell Overlay over the current screen,
+like Spotlight; Esc closes it, and the green macOS dot moves the chat into
+its own fullscreen Space) with **AMD GAIA** (`gaiacpp --stdio`) as the
+native C++ engine underneath (OpenAI-compatible models such as FreeAI,
+Lemonade, or `llama-server`, plus `arch-linux` MCP tools rendered as tool
 cards). The request is auto-sent. You can also summon Pamela from anywhere
-with **`Cmd+Esc`**. Spotlight shows only **Ask Pamela**; Pamela also
-appears as a normal app (`resources/pamela.desktop`). Pi Roam
-(`ivy-pi --roam`) and the Pi TUI (`ivy-pi --terminal`) remain CLI-only
-fallbacks.
+with **`Cmd+Esc`**, or chat directly in a terminal with `pam` / `pam,`.
+Spotlight shows only **Ask Pamela**; Pamela also appears as a normal app
+(`resources/pamela.desktop`).
+
 One-time setup:
 
 ```sh
-# Pi CLI (Node >= 22.19) + uv for arch-mcp + optional Pi Roam (alpha, web UI)
-curl -fsSL https://pi.dev/install.sh | sh
+# Native GAIA agent (gaiacpp) + uv for arch-mcp
+curl -fL https://github.com/amd/gaia/releases/download/v0.28.3-rc18/gaiacpp-linux-x64.tar.gz | tar xz -C ~/.local/bin
 sudo pacman -S uv
-curl -fsSL https://pi.dev/roam/install.sh | sh   # optional
-make install-user   # installs ivy-pi + pi/ assets
-ivy-pi --setup      # writes ~/.pi/agent/{models.json,mcp.json,settings.json,AGENTS.md,skills/}
-ivy-pi --check      # verifies pi / uvx / arch-mcp (22 tools) / Pi Roam
+make install-user   # installs pamela, pam, pam,, pamela-chat, and gaia/ skills
+pamela --setup      # writes ~/.config/ivy/gaia/mcp.json and ~/.gaia/skills/
+pamela --check      # verifies gaiacpp / pamela-chat / ivy-askpass / uvx
 ```
 
-Models come from [freeai.com](https://www.freeai.com/) (OpenAI-compatible,
-default `auto/coding:free`); the API key stays in `~/.config/ivy/ai.json`
-(Settings → Pi AI) and `models.json` only references it via a `!command`
-lookup — never commit secrets. The old `scripts/ivy-ai.py` is now a shim
-forwarding to `ivy-pi`.
+Models come from [freeai.com](https://www.freeai.com/) by default
+(OpenAI-compatible, `auto/coding:free`), or any local/cloud
+OpenAI-compatible endpoint configured in `~/.config/ivy/ai.json`
+(Settings → Pamela AI) — never commit secrets.
 
 ---
 
@@ -298,25 +306,24 @@ orphaned events, unless the client requests `keyboard_shortcuts_inhibit`.
 
 ---
 
-## Roadmap
+## Acknowledgments & Third-Party Licenses
 
-1. **XWayland** (`xwayland` Cargo feature already stubbed) for legacy X11 apps.
-2. `ext-workspace-v1` protocol so Waybar can display Space indicators.
-3. Custom bar / visual App Switcher (`Cmd+Tab` with icons) and searchable
-   multi-Space Mission Control.
-4. Full multi-output support (independent Spaces per monitor).
-5. Dock/bar app icons and per-app Exposé (`Cmd+↓`).
+Ivy OS builds on the following open-source projects and tools, in respect to
+their authors and licenses:
+
+| Component | License | Role in Ivy OS |
+| --- | --- | --- |
+| [Smithay](https://github.com/Smithay/smithay) | MIT | Wayland compositor library (`Anvil` architecture) |
+| [AMD GAIA (`gaiacpp`)](https://github.com/amd/gaia) | MIT | Native C++17 agent engine powering **Pamela** |
+| [arch-mcp (`arch-ops-server`)](https://github.com/nihalxkumar/arch-mcp) | MIT | Arch Linux MCP server (Wiki, AUR audit, `pacman` tools) |
+| [Walker](https://github.com/abenz1267/walker) & [Elephant](https://github.com/abenz1267/elephant) | MIT / GPL-3.0 | Spotlight launcher and custom menu provider |
+| [GTK3](https://gtk.org/) & [gtk-layer-shell](https://github.com/wmww/gtk-layer-shell) | LGPL-2.1 / MIT | Native companion apps and layer-shell overlays |
+| [Waybar](https://github.com/Alexays/Waybar) & [Fuzzel](https://codeberg.org/dnkl/fuzzel) | MIT | Top menu bar and fallback launcher |
+| [Foot](https://codeberg.org/dnkl/foot), [grim](https://sr.ht/~emersion/grim/), [slurp](https://github.com/emersion/slurp), [wl-clipboard](https://github.com/bugaevc/wl-clipboard) | MIT / GPL-3.0 | Default terminal, screenshots, and clipboard |
+| [PipeWire](https://pipewire.org/), [seatd](https://git.sr.ht/~kennylevinsen/seatd), [libinput](https://wayland.freedesktop.org/libinput/doc/latest/) | MIT | Audio stack, TTY seat management, and trackpad gestures |
 
 ---
 
-## Troubleshooting (Intel HD 4000)
+## License
 
-- **Black screen on TTY:** test with `IVY_DISABLE_DIRECT_SCANOUT=1` to isolate
-  direct scanout; inspect `journalctl` and `dmesg`.
-- **Permission denied on `/dev/dri/card*`:** run
-  `sudo usermod -aG video,input,seat "$USER"` and log in again.
-- **Trackpad gestures not firing:** verify `libinput list-devices` lists the
-  Apple Internal Trackpad with `Gesture` capability and that `seatd`/logind is
-  active.
-- **No audio or volume controls:** confirm
-  `systemctl --user status pipewire pipewire-pulse wireplumber` is active.
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.

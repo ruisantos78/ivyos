@@ -1,17 +1,17 @@
-/* Ivy Pi Chat — graphical messenger UI for the Pi agent (engine only).
+/* Pamela Chat — graphical messenger UI for the Pamela assistant (GAIA engine).
  *
- * Pi (https://pi.dev/) runs as a long-lived RPC subprocess
- * (`pi --mode rpc`) using the FreeAI provider and the arch-linux MCP
- * server configured by `ivy-pi --setup`; this window is just the
- * messenger-style front-end: bubbles for user/assistant turns (with
+ * GAIA (`gaiacpp --stdio`) runs as a long-lived JSON Lines subprocess
+ * using the configured OpenAI-compatible provider (FreeAI by default) and
+ * the arch-linux MCP server configured by `pamela --setup`; this window
+ * is the messenger-style front-end: bubbles for user/assistant turns (with
  * Markdown + fenced code block rendering), tool cards for MCP/bash
- * executions, inline ask/confirm/select/input cards for Pi extension UI
- * requests, and a composer at the bottom.
+ * executions, inline approval/question cards for `needs_confirmation` and
+ * `needs_input`, and a composer at the bottom.
  *
- * Launched by Spotlight (`$ <request>`, ivy-pi default flow) or directly:
- *   ivy-pi-chat [prompt...]   (prompt is auto-sent)
- *   ivy-pi-chat --hex <hex>   (Spotlight/elephant encoding)
- *   ivy-pi-chat --window      (normal app window instead of Overlay popup)
+ * Launched by Spotlight (`$ <request>`, pamela default flow) or directly:
+ *   pamela-chat [prompt...]   (prompt is auto-sent)
+ *   pamela-chat --hex <hex>   (Spotlight/elephant encoding)
+ *   pamela-chat --window      (normal app window instead of Overlay popup)
  */
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
@@ -26,6 +26,8 @@
 
 typedef struct {
     GtkWidget *window;
+    GtkWidget *panel;
+    GtkWidget *max_btn;
     GtkWidget *messages;
     GtkWidget *scrolled;
     GtkWidget *composer;
@@ -35,12 +37,14 @@ typedef struct {
     GtkWidget *status;
     gboolean popup_mode;
     GPid pid;
+    GPid bridge_pid;
     FILE *to_pi;
     FILE *from_pi;
     GMutex write_lock;
     GString *assistant_text;
     GtkWidget *assistant_box; /* inner GtkBox inside the current assistant bubble */
     guint render_timer_id;
+    GtkLabel *active_tool_label;
     GHashTable *tools; /* toolCallId -> GtkLabel* */
     volatile int dead;
     gboolean busy;
@@ -58,6 +62,9 @@ static const char *APP_CSS =
     ".header { background: transparent; border-bottom: 1px solid rgba(255, 255, 255, 0.08);"
     "  padding: 12px 16px; }"
     ".header label { color: #ececf1; font-size: 14px; }"
+    ".max-btn { background: #28C840; border: 1px solid rgba(0, 0, 0, 0.25);"
+    "  border-radius: 999px; padding: 0; min-width: 14px; min-height: 14px; }"
+    ".max-btn:hover { background: #34D94C; }"
     ".dim-label { color: #9a9aa5; }"
     ".bubble-user { background: #1B5E34; border-radius: 16px; padding: 11px 16px; }"
     ".bubble-user label { color: #ffffff; }"
@@ -544,29 +551,32 @@ static void send_line(ChatApp *app, const char *line) {
     g_mutex_unlock(&app->write_lock);
 }
 
-static char *build_command(ChatApp *app, const char *type, const char *message) {
-    JsonBuilder *b = json_builder_new();
-    json_builder_begin_object(b);
-    if (message) {
-        char *id = g_strdup_printf("msg-%d", ++app->seq);
-        json_builder_set_member_name(b, "id");
-        json_builder_add_string_value(b, id);
-        g_free(id);
-        json_builder_set_member_name(b, "type");
-        json_builder_add_string_value(b, type);
-        json_builder_set_member_name(b, "message");
-        json_builder_add_string_value(b, message);
-    } else {
-        json_builder_set_member_name(b, "type");
-        json_builder_add_string_value(b, type);
-    }
-    json_builder_end_object(b);
+static void send_json_obj(ChatApp *app, JsonBuilder *b) {
     JsonGenerator *gen = json_generator_new();
     json_generator_set_root(gen, json_builder_get_root(b));
     char *line = json_generator_to_data(gen, NULL);
+    send_line(app, line);
+    g_free(line);
     g_object_unref(gen);
     g_object_unref(b);
-    return line;
+}
+
+static void send_gaia_query(ChatApp *app, const char *message) {
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "gaia_query");
+    json_builder_add_string_value(b, message);
+    json_builder_end_object(b);
+    send_json_obj(app, b);
+}
+
+static void send_gaia_cancel(ChatApp *app) {
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "gaia_control");
+    json_builder_add_string_value(b, "cancel");
+    json_builder_end_object(b);
+    send_json_obj(app, b);
 }
 
 static void send_prompt(ChatApp *app, const char *text) {
@@ -575,9 +585,7 @@ static void send_prompt(ChatApp *app, const char *text) {
         return;
     }
     make_bubble(app, text, TRUE, "bubble-user", NULL);
-    char *line = build_command(app, "prompt", text);
-    send_line(app, line);
-    g_free(line);
+    send_gaia_query(app, text);
     app->busy = TRUE;
     set_status(app, "Pamela trabalhando…");
 }
@@ -604,144 +612,103 @@ static char *truncate_str(const char *s, gsize max_chars) {
     return copy;
 }
 
-static char *result_text(JsonNode *result) {
-    GString *out = g_string_new("");
-    if (result && JSON_NODE_HOLDS_OBJECT(result)) {
-        JsonArray *content = json_object_get_array_member(json_node_get_object(result), "content");
-        if (content) {
-            guint n = json_array_get_length(content);
-            for (guint i = 0; i < n; i++) {
-                JsonObject *item = json_array_get_object_element(content, i);
-                const char *t = item ? json_object_get_string_member(item, "text") : NULL;
-                if (t && *t) {
-                    if (out->len > 0) g_string_append(out, "\n");
-                    g_string_append(out, t);
-                }
-            }
-        }
-    }
-    if (out->len == 0 && result) {
-        char *s = node_to_string(result);
-        g_string_append(out, s);
-        g_free(s);
-    }
-    return g_string_free(out, FALSE);
-}
-
 static void ensure_assistant_bubble(ChatApp *app) {
     if (app->assistant_box) return;
     g_string_truncate(app->assistant_text, 0);
     app->assistant_box = make_bubble(app, NULL, FALSE, "bubble-assistant", NULL);
 }
 
-static void on_tool_start(ChatApp *app, JsonObject *root) {
-    const char *id = json_object_get_string_member(root, "toolCallId");
-    const char *name = json_object_get_string_member(root, "toolName");
-    JsonNode *args = json_object_get_member(root, "args");
+static void on_gaia_tool_call(ChatApp *app, JsonObject *root) {
+    const char *name = json_object_has_member(root, "tool")
+        ? json_object_get_string_member(root, "tool") : "tool";
+    JsonNode *args = json_object_has_member(root, "args")
+        ? json_object_get_member(root, "args") : NULL;
     char *summary = NULL;
     if (args && JSON_NODE_HOLDS_OBJECT(args)) {
-        const char *cmd = json_object_get_string_member(json_node_get_object(args), "command");
-        if (cmd) summary = g_strdup(cmd);
+        JsonObject *ao = json_node_get_object(args);
+        if (json_object_has_member(ao, "command")) {
+            summary = g_strdup(json_object_get_string_member(ao, "command"));
+        } else if (json_object_has_member(ao, "path")) {
+            summary = g_strdup(json_object_get_string_member(ao, "path"));
+        }
     }
     if (!summary) summary = node_to_string(args);
     char *shown = truncate_str(summary, 220);
     char *text = g_strdup_printf("⚙ %s\n%s", name ? name : "tool", shown);
     GtkLabel *label = NULL;
     make_bubble(app, text, FALSE, "tool-card", &label);
-    if (id && label) g_hash_table_insert(app->tools, g_strdup(id), g_object_ref(label));
-    g_free(text); g_free(shown); g_free(summary);
+    if (app->active_tool_label) g_object_unref(app->active_tool_label);
+    app->active_tool_label = label ? g_object_ref(label) : NULL;
+    g_free(text);
+    g_free(shown);
+    g_free(summary);
 }
 
-static void on_tool_update(ChatApp *app, JsonObject *root) {
-    const char *id = json_object_get_string_member(root, "toolCallId");
-    const char *name = json_object_get_string_member(root, "toolName");
-    GtkLabel *label = id ? g_hash_table_lookup(app->tools, id) : NULL;
-    if (!label) return;
-    char *partial = result_text(json_object_get_member(root, "partialResult"));
-    char *shown = truncate_str(partial, 300);
-    char *text = g_strdup_printf("⚙ %s\n%s", name ? name : "tool", shown);
-    gtk_label_set_text(label, text);
-    g_free(text); g_free(shown); g_free(partial);
-    scroll_bottom(app);
-}
-
-static void on_tool_end(ChatApp *app, JsonObject *root) {
-    const char *id = json_object_get_string_member(root, "toolCallId");
-    const char *name = json_object_get_string_member(root, "toolName");
-    gboolean is_error = json_object_get_boolean_member(root, "isError");
-    double dur_ms = json_object_get_double_member(root, "durationMs");
-    char *res = result_text(json_object_get_member(root, "result"));
-    char *shown = truncate_str(res, 400);
-    char *text = g_strdup_printf("%s %s (%.1fs)\n%s", is_error ? "✗" : "✓",
-                                 name ? name : "tool", dur_ms / 1000.0, shown);
-    GtkLabel *label = id ? g_hash_table_lookup(app->tools, id) : NULL;
-    if (label) {
-        gtk_label_set_text(label, text);
-        g_hash_table_remove(app->tools, id);
+static void on_gaia_tool_result(ChatApp *app, JsonObject *root) {
+    const char *name = json_object_has_member(root, "tool")
+        ? json_object_get_string_member(root, "tool") : "tool";
+    const char *preview = json_object_has_member(root, "preview")
+        ? json_object_get_string_member(root, "preview") : NULL;
+    char *res = NULL;
+    if (preview && *preview) {
+        res = g_strdup(preview);
+    } else if (json_object_has_member(root, "data")) {
+        JsonNode *data = json_object_get_member(root, "data");
+        if (data && JSON_NODE_HOLDS_OBJECT(data)) {
+            JsonObject *obj = json_node_get_object(data);
+            if (json_object_has_member(obj, "text")) {
+                res = g_strdup(json_object_get_string_member(obj, "text"));
+            }
+        }
+        if (!res) res = node_to_string(data);
+    }
+    char *shown = truncate_str(res ? res : "", 400);
+    char *text = g_strdup_printf("✓ %s\n%s", name ? name : "tool", shown);
+    if (app->active_tool_label) {
+        gtk_label_set_text(app->active_tool_label, text);
+        g_object_unref(app->active_tool_label);
+        app->active_tool_label = NULL;
     } else {
         make_bubble(app, text, FALSE, "tool-card", NULL);
     }
-    g_free(text); g_free(shown); g_free(res);
+    g_free(text);
+    g_free(shown);
+    g_free(res);
     scroll_bottom(app);
 }
 
-/* ---------- Interactive extension UI requests (ask_user / confirm / select / input) ---------- */
+/* ---------- Interactive GAIA approvals & questions (needs_confirmation / needs_input) ---------- */
 
-static void send_ext_response_value(ChatApp *app, const char *id, const char *value) {
+static void send_tool_decision(ChatApp *app, const char *confirm_id, const char *decision) {
     JsonBuilder *b = json_builder_new();
     json_builder_begin_object(b);
-    json_builder_set_member_name(b, "type");
-    json_builder_add_string_value(b, "extension_ui_response");
-    json_builder_set_member_name(b, "id");
-    json_builder_add_string_value(b, id);
+    json_builder_set_member_name(b, "gaia_control");
+    json_builder_add_string_value(b, "tool_decision");
+    json_builder_set_member_name(b, "decision");
+    json_builder_add_string_value(b, decision);
+    if (confirm_id && *confirm_id) {
+        json_builder_set_member_name(b, "confirm_id");
+        json_builder_add_string_value(b, confirm_id);
+    }
+    json_builder_end_object(b);
+    send_json_obj(app, b);
+}
+
+static void send_question_answer(ChatApp *app, const char *request_id, const char *value) {
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "gaia_control");
+    json_builder_add_string_value(b, "question_answer");
+    json_builder_set_member_name(b, "request_id");
+    json_builder_add_string_value(b, request_id);
     json_builder_set_member_name(b, "value");
-    json_builder_add_string_value(b, value);
+    if (value) {
+        json_builder_add_string_value(b, value);
+    } else {
+        json_builder_add_null_value(b);
+    }
     json_builder_end_object(b);
-    JsonGenerator *gen = json_generator_new();
-    json_generator_set_root(gen, json_builder_get_root(b));
-    char *line = json_generator_to_data(gen, NULL);
-    send_line(app, line);
-    g_free(line);
-    g_object_unref(gen);
-    g_object_unref(b);
-}
-
-static void send_ext_response_confirm(ChatApp *app, const char *id, gboolean confirmed) {
-    JsonBuilder *b = json_builder_new();
-    json_builder_begin_object(b);
-    json_builder_set_member_name(b, "type");
-    json_builder_add_string_value(b, "extension_ui_response");
-    json_builder_set_member_name(b, "id");
-    json_builder_add_string_value(b, id);
-    json_builder_set_member_name(b, "confirmed");
-    json_builder_add_boolean_value(b, confirmed);
-    json_builder_end_object(b);
-    JsonGenerator *gen = json_generator_new();
-    json_generator_set_root(gen, json_builder_get_root(b));
-    char *line = json_generator_to_data(gen, NULL);
-    send_line(app, line);
-    g_free(line);
-    g_object_unref(gen);
-    g_object_unref(b);
-}
-
-static void send_ext_response_cancel(ChatApp *app, const char *id) {
-    JsonBuilder *b = json_builder_new();
-    json_builder_begin_object(b);
-    json_builder_set_member_name(b, "type");
-    json_builder_add_string_value(b, "extension_ui_response");
-    json_builder_set_member_name(b, "id");
-    json_builder_add_string_value(b, id);
-    json_builder_set_member_name(b, "cancelled");
-    json_builder_add_boolean_value(b, TRUE);
-    json_builder_end_object(b);
-    JsonGenerator *gen = json_generator_new();
-    json_generator_set_root(gen, json_builder_get_root(b));
-    char *line = json_generator_to_data(gen, NULL);
-    send_line(app, line);
-    g_free(line);
-    g_object_unref(gen);
-    g_object_unref(b);
+    send_json_obj(app, b);
 }
 
 typedef struct {
@@ -749,12 +716,10 @@ typedef struct {
     char *id;
     char *value;
     gboolean is_confirm;
-    gboolean confirmed;
     gboolean cancelled;
     GtkWidget *controls;
     GtkWidget *result_lbl;
-    GtkWidget *input_widget; /* GtkEntry or GtkTextView */
-    gboolean is_editor;
+    GtkWidget *input_widget;
     gboolean answered;
 } AskCtx;
 
@@ -772,14 +737,18 @@ static void on_ask_option_clicked(GtkButton *btn, gpointer data) {
     (void)btn;
     AskCtx *ctx = data;
     if (ctx->answered) return;
-    if (ctx->cancelled) {
-        send_ext_response_cancel(ctx->app, ctx->id);
+    if (ctx->is_confirm) {
+        const char *dec = ctx->value ? ctx->value : "deny";
+        send_tool_decision(ctx->app, ctx->id, dec);
+        const char *label = (g_strcmp0(dec, "allow") == 0) ? "✓ Allowed"
+                          : (g_strcmp0(dec, "always") == 0) ? "✓ Always allowed"
+                          : "✗ Denied";
+        finalize_ask(ctx, label);
+    } else if (ctx->cancelled) {
+        send_question_answer(ctx->app, ctx->id, NULL);
         finalize_ask(ctx, "✗ Cancelled");
-    } else if (ctx->is_confirm) {
-        send_ext_response_confirm(ctx->app, ctx->id, ctx->confirmed);
-        finalize_ask(ctx, ctx->confirmed ? "✓ Yes" : "✗ No");
     } else {
-        send_ext_response_value(ctx->app, ctx->id, ctx->value);
+        send_question_answer(ctx->app, ctx->id, ctx->value);
         char *msg = g_strdup_printf("✓ %s", ctx->value);
         finalize_ask(ctx, msg);
         g_free(msg);
@@ -788,22 +757,13 @@ static void on_ask_option_clicked(GtkButton *btn, gpointer data) {
 
 static void submit_ask_input(AskCtx *ctx) {
     if (ctx->answered) return;
-    char *val = NULL;
-    if (ctx->is_editor) {
-        GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(ctx->input_widget));
-        GtkTextIter start, end;
-        gtk_text_buffer_get_bounds(buf, &start, &end);
-        val = gtk_text_buffer_get_text(buf, &start, &end, FALSE);
-    } else {
-        val = g_strdup(gtk_entry_get_text(GTK_ENTRY(ctx->input_widget)));
-    }
-    send_ext_response_value(ctx->app, ctx->id, val ? val : "");
+    const char *val = gtk_entry_get_text(GTK_ENTRY(ctx->input_widget));
+    send_question_answer(ctx->app, ctx->id, val ? val : "");
     char *shown = truncate_str(val ? val : "", 120);
     char *msg = g_strdup_printf("✓ %s", shown);
     finalize_ask(ctx, msg);
     g_free(msg);
     g_free(shown);
-    g_free(val);
 }
 
 static void on_ask_send_clicked(GtkButton *btn, gpointer data) {
@@ -820,48 +780,43 @@ static void on_ask_cancel_clicked(GtkButton *btn, gpointer data) {
     (void)btn;
     AskCtx *ctx = data;
     if (ctx->answered) return;
-    send_ext_response_cancel(ctx->app, ctx->id);
+    send_question_answer(ctx->app, ctx->id, NULL);
     finalize_ask(ctx, "✗ Cancelled");
 }
 
-static void handle_extension_ui_request(ChatApp *app, JsonObject *root) {
-    const char *id = json_object_get_string_member(root, "id");
-    const char *method = json_object_get_string_member(root, "method");
-    if (!id || !method) return;
+static void handle_needs_confirmation(ChatApp *app, JsonObject *root) {
+    const char *confirm_id = json_object_has_member(root, "confirm_id")
+        ? json_object_get_string_member(root, "confirm_id") : NULL;
+    const char *action = json_object_has_member(root, "action")
+        ? json_object_get_string_member(root, "action") : "tool";
+    const char *summary = json_object_has_member(root, "summary")
+        ? json_object_get_string_member(root, "summary") : NULL;
+    const char *risk = json_object_has_member(root, "risk")
+        ? json_object_get_string_member(root, "risk") : NULL;
+    const char *always_scope = json_object_has_member(root, "always_scope")
+        ? json_object_get_string_member(root, "always_scope") : NULL;
+    if (!confirm_id) return;
 
-    if (strcmp(method, "notify") == 0) {
-        const char *msg = json_object_has_member(root, "message")
-            ? json_object_get_string_member(root, "message") : NULL;
-        if (msg && *msg) add_system_message(app, msg);
-        return;
-    }
-
-    if (strcmp(method, "select") && strcmp(method, "confirm") &&
-        strcmp(method, "input") && strcmp(method, "editor")) {
-        return; /* fire-and-forget: no response expected */
-    }
-
-    /* Flush any streaming markdown before showing the interactive card. */
     if (app->assistant_box) {
         schedule_assistant_render(app, TRUE);
         app->assistant_box = NULL;
     }
 
-    const char *title = json_object_has_member(root, "title")
-        ? json_object_get_string_member(root, "title") : "Pamela is asking:";
-    const char *message = json_object_has_member(root, "message")
-        ? json_object_get_string_member(root, "message") : NULL;
+    char *title = risk && *risk
+        ? g_strdup_printf("Approve %s (%s)", action ? action : "action", risk)
+        : g_strdup_printf("Approve %s", action ? action : "action");
 
     GtkWidget *card = make_bubble(app, NULL, FALSE, "ask-card", NULL);
-    GtkWidget *title_lbl = gtk_label_new(title ? title : "Question");
+    GtkWidget *title_lbl = gtk_label_new(title);
     gtk_label_set_line_wrap(GTK_LABEL(title_lbl), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(title_lbl), 64);
     gtk_label_set_xalign(GTK_LABEL(title_lbl), 0.0);
     gtk_style_context_add_class(gtk_widget_get_style_context(title_lbl), "ask-title");
     gtk_box_pack_start(GTK_BOX(card), title_lbl, FALSE, FALSE, 0);
+    g_free(title);
 
-    if (message && *message) {
-        GtkWidget *msg_lbl = gtk_label_new(message);
+    if (summary && *summary) {
+        GtkWidget *msg_lbl = gtk_label_new(summary);
         gtk_label_set_line_wrap(GTK_LABEL(msg_lbl), TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(msg_lbl), 64);
         gtk_label_set_xalign(GTK_LABEL(msg_lbl), 0.0);
@@ -880,11 +835,69 @@ static void handle_extension_ui_request(ChatApp *app, JsonObject *root) {
     gtk_box_pack_start(GTK_BOX(card), result_lbl, FALSE, FALSE, 0);
     gtk_widget_hide(result_lbl);
 
-    if (strcmp(method, "select") == 0) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    const char *decisions[3] = {"allow", (always_scope && *always_scope) ? "always" : NULL, "deny"};
+    const char *labels[3] = {"Allow", "Always", "Deny"};
+    const char *classes[3] = {"ask-btn-primary", "ask-btn", "ask-btn-cancel"};
+    for (int i = 0; i < 3; i++) {
+        if (!decisions[i]) continue;
+        GtkWidget *btn = gtk_button_new_with_label(labels[i]);
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn), classes[i]);
+        AskCtx *ctx = g_new0(AskCtx, 1);
+        ctx->app = app;
+        ctx->id = g_strdup(confirm_id);
+        ctx->value = g_strdup(decisions[i]);
+        ctx->is_confirm = TRUE;
+        ctx->controls = controls;
+        ctx->result_lbl = result_lbl;
+        g_signal_connect(btn, "clicked", G_CALLBACK(on_ask_option_clicked), ctx);
+        gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(card);
+    gtk_widget_hide(result_lbl);
+    set_status(app, "Waiting for approval…");
+    scroll_bottom(app);
+}
+
+static void handle_needs_input(ChatApp *app, JsonObject *root) {
+    const char *id = json_object_has_member(root, "request_id")
+        ? json_object_get_string_member(root, "request_id") : NULL;
+    const char *question = json_object_has_member(root, "question")
+        ? json_object_get_string_member(root, "question") : "Pamela is asking:";
+    gboolean allow_free = json_object_has_member(root, "allow_free_text")
+        ? json_object_get_boolean_member(root, "allow_free_text") : TRUE;
+    if (!id) return;
+
+    if (app->assistant_box) {
+        schedule_assistant_render(app, TRUE);
+        app->assistant_box = NULL;
+    }
+
+    GtkWidget *card = make_bubble(app, NULL, FALSE, "ask-card", NULL);
+    GtkWidget *title_lbl = gtk_label_new(question ? question : "Question");
+    gtk_label_set_line_wrap(GTK_LABEL(title_lbl), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(title_lbl), 64);
+    gtk_label_set_xalign(GTK_LABEL(title_lbl), 0.0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(title_lbl), "ask-title");
+    gtk_box_pack_start(GTK_BOX(card), title_lbl, FALSE, FALSE, 0);
+
+    GtkWidget *controls = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(controls, 4);
+    gtk_box_pack_start(GTK_BOX(card), controls, FALSE, FALSE, 0);
+
+    GtkWidget *result_lbl = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(result_lbl), 0.0);
+    gtk_label_set_line_wrap(GTK_LABEL(result_lbl), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(result_lbl), "dim-label");
+    gtk_box_pack_start(GTK_BOX(card), result_lbl, FALSE, FALSE, 0);
+    gtk_widget_hide(result_lbl);
+
+    JsonArray *opts = json_object_has_member(root, "options")
+        ? json_object_get_array_member(root, "options") : NULL;
+    guint n = opts ? json_array_get_length(opts) : 0;
+    if (n > 0) {
         GtkWidget *btn_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        JsonArray *opts = json_object_has_member(root, "options")
-            ? json_object_get_array_member(root, "options") : NULL;
-        guint n = opts ? json_array_get_length(opts) : 0;
         for (guint i = 0; i < n; i++) {
             const char *opt = json_array_get_string_element(opts, i);
             if (!opt) continue;
@@ -900,49 +913,13 @@ static void handle_extension_ui_request(ChatApp *app, JsonObject *root) {
             g_signal_connect(btn, "clicked", G_CALLBACK(on_ask_option_clicked), ctx);
             gtk_box_pack_start(GTK_BOX(btn_box), btn, FALSE, FALSE, 0);
         }
-        GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-        gtk_widget_set_halign(cancel, GTK_ALIGN_START);
-        gtk_style_context_add_class(gtk_widget_get_style_context(cancel), "ask-btn-cancel");
-        AskCtx *cctx = g_new0(AskCtx, 1);
-        cctx->app = app;
-        cctx->id = g_strdup(id);
-        cctx->cancelled = TRUE;
-        cctx->controls = controls;
-        cctx->result_lbl = result_lbl;
-        g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel_clicked), cctx);
         gtk_box_pack_start(GTK_BOX(controls), btn_box, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(controls), cancel, FALSE, FALSE, 0);
-    } else if (strcmp(method, "confirm") == 0) {
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *yes = gtk_button_new_with_label("Yes");
-        gtk_style_context_add_class(gtk_widget_get_style_context(yes), "ask-btn-primary");
-        AskCtx *yctx = g_new0(AskCtx, 1);
-        yctx->app = app;
-        yctx->id = g_strdup(id);
-        yctx->is_confirm = TRUE;
-        yctx->confirmed = TRUE;
-        yctx->controls = controls;
-        yctx->result_lbl = result_lbl;
-        g_signal_connect(yes, "clicked", G_CALLBACK(on_ask_option_clicked), yctx);
-        gtk_box_pack_start(GTK_BOX(row), yes, FALSE, FALSE, 0);
+    }
 
-        GtkWidget *no = gtk_button_new_with_label("No");
-        gtk_style_context_add_class(gtk_widget_get_style_context(no), "ask-btn-cancel");
-        AskCtx *nctx = g_new0(AskCtx, 1);
-        nctx->app = app;
-        nctx->id = g_strdup(id);
-        nctx->is_confirm = TRUE;
-        nctx->confirmed = FALSE;
-        nctx->controls = controls;
-        nctx->result_lbl = result_lbl;
-        g_signal_connect(no, "clicked", G_CALLBACK(on_ask_option_clicked), nctx);
-        gtk_box_pack_start(GTK_BOX(row), no, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
-    } else if (strcmp(method, "input") == 0) {
-        const char *ph = json_object_has_member(root, "placeholder")
-            ? json_object_get_string_member(root, "placeholder") : "Type your answer…";
-        GtkWidget *entry = gtk_entry_new();
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry), ph ? ph : "Type your answer…");
+    GtkWidget *entry = NULL;
+    if (allow_free || n == 0) {
+        entry = gtk_entry_new();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Type your answer…");
         gtk_style_context_add_class(gtk_widget_get_style_context(entry), "ask-entry");
         AskCtx *ctx = g_new0(AskCtx, 1);
         ctx->app = app;
@@ -964,52 +941,23 @@ static void handle_extension_ui_request(ChatApp *app, JsonObject *root) {
         g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel_clicked), ctx);
         gtk_box_pack_start(GTK_BOX(row), cancel, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
-        gtk_widget_show_all(card);
-        gtk_widget_hide(result_lbl);
-        gtk_widget_grab_focus(entry);
-        set_status(app, "Waiting for your answer…");
-        scroll_bottom(app);
-        return;
-    } else if (strcmp(method, "editor") == 0) {
-        const char *prefill = json_object_has_member(root, "prefill")
-            ? json_object_get_string_member(root, "prefill") : "";
-        GtkWidget *tv = gtk_text_view_new();
-        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
-        gtk_widget_set_size_request(tv, -1, 90);
-        gtk_style_context_add_class(gtk_widget_get_style_context(tv), "ask-editor");
-        if (prefill && *prefill) {
-            gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), prefill, -1);
-        }
-        AskCtx *ctx = g_new0(AskCtx, 1);
-        ctx->app = app;
-        ctx->id = g_strdup(id);
-        ctx->controls = controls;
-        ctx->result_lbl = result_lbl;
-        ctx->input_widget = tv;
-        ctx->is_editor = TRUE;
-        gtk_box_pack_start(GTK_BOX(controls), tv, FALSE, FALSE, 0);
-
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *send = gtk_button_new_with_label("Send");
-        gtk_style_context_add_class(gtk_widget_get_style_context(send), "ask-btn-primary");
-        g_signal_connect(send, "clicked", G_CALLBACK(on_ask_send_clicked), ctx);
-        gtk_box_pack_start(GTK_BOX(row), send, FALSE, FALSE, 0);
-
+    } else {
         GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+        gtk_widget_set_halign(cancel, GTK_ALIGN_START);
         gtk_style_context_add_class(gtk_widget_get_style_context(cancel), "ask-btn-cancel");
-        g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel_clicked), ctx);
-        gtk_box_pack_start(GTK_BOX(row), cancel, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(controls), row, FALSE, FALSE, 0);
-        gtk_widget_show_all(card);
-        gtk_widget_hide(result_lbl);
-        gtk_widget_grab_focus(tv);
-        set_status(app, "Waiting for your answer…");
-        scroll_bottom(app);
-        return;
+        AskCtx *cctx = g_new0(AskCtx, 1);
+        cctx->app = app;
+        cctx->id = g_strdup(id);
+        cctx->cancelled = TRUE;
+        cctx->controls = controls;
+        cctx->result_lbl = result_lbl;
+        g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel_clicked), cctx);
+        gtk_box_pack_start(GTK_BOX(controls), cancel, FALSE, FALSE, 0);
     }
 
     gtk_widget_show_all(card);
     gtk_widget_hide(result_lbl);
+    if (entry) gtk_widget_grab_focus(entry);
     set_status(app, "Waiting for your answer…");
     scroll_bottom(app);
 }
@@ -1049,46 +997,54 @@ static gboolean handle_event_idle(gpointer data) {
         JsonNode *root_node = json_parser_get_root(parser);
         if (root_node && JSON_NODE_HOLDS_OBJECT(root_node)) {
             JsonObject *root = json_node_get_object(root_node);
-            const char *type = json_object_get_string_member(root, "type");
+            const char *type = json_object_has_member(root, "type")
+                ? json_object_get_string_member(root, "type") : NULL;
 
-            if (g_strcmp0(type, "response") == 0) {
-                const char *command = json_object_get_string_member(root, "command");
-                gboolean success = json_object_get_boolean_member(root, "success");
-                if (g_strcmp0(command, "prompt") == 0 && !success) {
-                    const char *err = json_object_get_string_member(root, "error");
-                    char *text = g_strdup_printf("Erro da Pamela: %s", err ? err : "falha ao enviar");
-                    add_system_message(app, text);
-                    g_free(text);
-                    app->busy = FALSE;
-                    set_status(app, NULL);
+            if (!type) {
+                /* Startup banner from gaiacpp --stdio; ignore silently. */
+            } else if (g_strcmp0(type, "status") == 0) {
+                const char *phase = json_object_has_member(root, "phase")
+                    ? json_object_get_string_member(root, "phase") : NULL;
+                const char *level = json_object_has_member(root, "level")
+                    ? json_object_get_string_member(root, "level") : NULL;
+                const char *message = json_object_has_member(root, "message")
+                    ? json_object_get_string_member(root, "message") : NULL;
+                if (g_strcmp0(phase, "reasoning") == 0) {
+                    set_status(app, "Pamela pensando…");
+                } else if (g_strcmp0(level, "warning") == 0 && message && *message) {
+                    add_system_message(app, message);
+                } else if (message && *message) {
+                    set_status(app, "Pamela trabalhando…");
                 }
-            } else if (g_strcmp0(type, "agent_start") == 0) {
-                app->busy = TRUE;
-                set_status(app, "Pamela trabalhando…");
-            } else if (g_strcmp0(type, "message_update") == 0) {
-                JsonObject *ame = json_object_get_object_member(root, "assistantMessageEvent");
-                const char *ame_type = ame ? json_object_get_string_member(ame, "type") : NULL;
-                const char *delta = ame ? json_object_get_string_member(ame, "delta") : NULL;
-                if (g_strcmp0(ame_type, "text_delta") == 0 && delta) {
+            } else if (g_strcmp0(type, "token") == 0) {
+                const char *delta = json_object_has_member(root, "delta")
+                    ? json_object_get_string_member(root, "delta") : NULL;
+                if (delta && *delta) {
                     ensure_assistant_bubble(app);
                     g_string_append(app->assistant_text, delta);
                     schedule_assistant_render(app, FALSE);
-                } else if (g_strcmp0(ame_type, "thinking_delta") == 0) {
-                    set_status(app, "Pamela pensando…");
                 }
-            } else if (g_strcmp0(type, "tool_execution_start") == 0) {
+            } else if (g_strcmp0(type, "tool_call") == 0) {
                 if (app->assistant_box) {
                     schedule_assistant_render(app, TRUE);
                     app->assistant_box = NULL;
                 }
-                on_tool_start(app, root);
+                on_gaia_tool_call(app, root);
                 set_status(app, "Pamela executando ferramenta…");
-            } else if (g_strcmp0(type, "tool_execution_update") == 0) {
-                on_tool_update(app, root);
-            } else if (g_strcmp0(type, "tool_execution_end") == 0) {
-                on_tool_end(app, root);
+            } else if (g_strcmp0(type, "tool_result") == 0) {
+                on_gaia_tool_result(app, root);
                 set_status(app, app->busy ? "Pamela trabalhando…" : NULL);
-            } else if (g_strcmp0(type, "agent_settled") == 0) {
+            } else if (g_strcmp0(type, "needs_confirmation") == 0) {
+                handle_needs_confirmation(app, root);
+            } else if (g_strcmp0(type, "needs_input") == 0) {
+                handle_needs_input(app, root);
+            } else if (g_strcmp0(type, "final") == 0) {
+                const char *answer = json_object_has_member(root, "answer")
+                    ? json_object_get_string_member(root, "answer") : NULL;
+                if (app->assistant_text->len == 0 && answer && *answer) {
+                    ensure_assistant_bubble(app);
+                    g_string_append(app->assistant_text, answer);
+                }
                 app->busy = FALSE;
                 if (app->assistant_box) {
                     schedule_assistant_render(app, TRUE);
@@ -1096,8 +1052,19 @@ static gboolean handle_event_idle(gpointer data) {
                 }
                 set_status(app, NULL);
                 gtk_widget_grab_focus(app->composer);
-            } else if (g_strcmp0(type, "extension_ui_request") == 0) {
-                handle_extension_ui_request(app, root);
+            } else if (g_strcmp0(type, "error") == 0) {
+                const char *detail = json_object_has_member(root, "detail")
+                    ? json_object_get_string_member(root, "detail") : NULL;
+                char *text = g_strdup_printf("Erro da Pamela: %s",
+                                             detail ? detail : "falha ao responder");
+                add_system_message(app, text);
+                g_free(text);
+                app->busy = FALSE;
+                if (app->assistant_box) {
+                    schedule_assistant_render(app, TRUE);
+                    app->assistant_box = NULL;
+                }
+                set_status(app, NULL);
             }
         }
     }
@@ -1145,26 +1112,129 @@ static char *find_program(const char *name) {
     return NULL;
 }
 
-static void ensure_pi_setup(void) {
-    char *models = g_build_filename(g_get_home_dir(), ".pi", "agent", "models.json", NULL);
-    char *ext = g_build_filename(g_get_home_dir(), ".pi", "agent", "extensions", "ivy-ask-user.ts", NULL);
-    gboolean exists = g_file_test(models, G_FILE_TEST_IS_REGULAR) &&
-                      g_file_test(ext, G_FILE_TEST_IS_REGULAR);
-    g_free(models);
-    g_free(ext);
+static char *gaia_mcp_path(void) {
+    const char *xdg = g_getenv("XDG_CONFIG_HOME");
+    if (xdg && *xdg) return g_build_filename(xdg, "ivy", "gaia", "mcp.json", NULL);
+    return g_build_filename(g_get_home_dir(), ".config", "ivy", "gaia", "mcp.json", NULL);
+}
+
+static void ensure_gaia_setup(void) {
+    char *mcp = gaia_mcp_path();
+    gboolean exists = g_file_test(mcp, G_FILE_TEST_IS_REGULAR);
+    g_free(mcp);
     if (exists) return;
-    char *ivy_pi = find_program("ivy-pi");
-    if (!ivy_pi) return;
-    gchar *argv[] = {ivy_pi, "--setup", NULL};
+    char *pamela = find_program("pamela");
+    if (!pamela) return;
+    gchar *argv[] = {pamela, "--setup", NULL};
     int status = 0;
     g_spawn_sync(NULL, argv, NULL,
                  G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                  NULL, NULL, NULL, NULL, &status, NULL);
-    g_free(ivy_pi);
+    g_free(pamela);
 }
 
-static gchar **build_pi_envp(void) {
+static void load_ai_config_c(char **out_url, char **out_model, char **out_key) {
+    char *base_url = NULL;
+    char *model = NULL;
+    char *api_key = NULL;
+
+    const char *xdg = g_getenv("XDG_CONFIG_HOME");
+    char *cfg_path = (xdg && *xdg)
+        ? g_build_filename(xdg, "ivy", "ai.json", NULL)
+        : g_build_filename(g_get_home_dir(), ".config", "ivy", "ai.json", NULL);
+    JsonParser *parser = json_parser_new();
+    if (json_parser_load_from_file(parser, cfg_path, NULL)) {
+        JsonNode *root = json_parser_get_root(parser);
+        if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+            JsonObject *obj = json_node_get_object(root);
+            const char *u = json_object_has_member(obj, "base_url")
+                ? json_object_get_string_member(obj, "base_url")
+                : (json_object_has_member(obj, "baseURL")
+                    ? json_object_get_string_member(obj, "baseURL")
+                    : (json_object_has_member(obj, "url")
+                        ? json_object_get_string_member(obj, "url") : NULL));
+            const char *m = json_object_has_member(obj, "model")
+                ? json_object_get_string_member(obj, "model") : NULL;
+            const char *k = json_object_has_member(obj, "api_key")
+                ? json_object_get_string_member(obj, "api_key")
+                : (json_object_has_member(obj, "apiKey")
+                    ? json_object_get_string_member(obj, "apiKey") : NULL);
+            if (u && *u) base_url = g_strdup(u);
+            if (m && *m) model = g_strdup(m);
+            if (k && *k) api_key = g_strdup(k);
+        }
+    }
+    g_object_unref(parser);
+    g_free(cfg_path);
+
+    const char *env_u = g_getenv("IVY_AI_URL");
+    if (!env_u || !*env_u) env_u = g_getenv("GAIA_BASE_URL");
+    if (!env_u || !*env_u) env_u = g_getenv("IVY_LEMONADE_URL");
+    if (env_u && *env_u) { g_free(base_url); base_url = g_strdup(env_u); }
+
+    const char *env_m = g_getenv("IVY_AI_MODEL");
+    if (!env_m || !*env_m) env_m = g_getenv("GAIA_MODEL_ID");
+    if (!env_m || !*env_m) env_m = g_getenv("IVY_LEMONADE_MODEL");
+    if (env_m && *env_m) { g_free(model); model = g_strdup(env_m); }
+
+    const char *env_k = g_getenv("GAIA_API_KEY");
+    if (!env_k || !*env_k) env_k = g_getenv("FREEAI_API_KEY");
+    if (!env_k || !*env_k) env_k = g_getenv("IVY_AI_API_KEY");
+    if (env_k && *env_k) { g_free(api_key); api_key = g_strdup(env_k); }
+
+    if (!base_url || !*base_url) { g_free(base_url); base_url = g_strdup("https://www.freeai.com/api/v1"); }
+    if (!model || !*model) { g_free(model); model = g_strdup("auto/coding:free"); }
+    while (strlen(base_url) > 1 && base_url[strlen(base_url) - 1] == '/') {
+        base_url[strlen(base_url) - 1] = '\0';
+    }
+
+    *out_url = base_url;
+    *out_model = model;
+    *out_key = api_key;
+}
+
+static gboolean needs_openai_bridge(const char *url) {
+    if (!url || !g_str_has_suffix(url, "/api/v1")) return FALSE;
+    if (g_str_has_prefix(url, "http://127.0.0.1") ||
+        g_str_has_prefix(url, "http://localhost") ||
+        g_str_has_prefix(url, "https://127.0.0.1") ||
+        g_str_has_prefix(url, "https://localhost")) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static char *start_openai_bridge(ChatApp *app, const char *upstream_url) {
+    char *pamela = find_program("pamela");
+    if (!pamela) return NULL;
+    int out_fd = -1;
+    gchar *argv[] = {pamela, "--openai-bridge", (gchar *)upstream_url, NULL};
+    GError *err = NULL;
+    if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
+                                  NULL, NULL, &app->bridge_pid,
+                                  NULL, &out_fd, NULL, &err)) {
+        if (err) g_error_free(err);
+        g_free(pamela);
+        return NULL;
+    }
+    g_free(pamela);
+    FILE *f = fdopen(out_fd, "r");
+    if (!f) return NULL;
+    char buf[256];
+    char *bridge_url = NULL;
+    if (fgets(buf, sizeof(buf), f)) {
+        g_strstrip(buf);
+        if (*buf) bridge_url = g_strdup(buf);
+    }
+    fclose(f);
+    return bridge_url;
+}
+
+static gchar **build_gaia_envp(const char *api_key) {
     gchar **envp = g_get_environ();
+    if (api_key && *api_key) {
+        envp = g_environ_setenv(envp, "GAIA_API_KEY", api_key, TRUE);
+    }
     char *askpass = find_program("ivy-askpass");
     if (askpass) {
         envp = g_environ_setenv(envp, "SUDO_ASKPASS", askpass, TRUE);
@@ -1174,12 +1244,12 @@ static gchar **build_pi_envp(void) {
     }
 
     /* Prepend private sudo shim dir so non-interactive `sudo <cmd>` uses -A. */
-    char *shim_dir = g_build_filename(g_get_home_dir(), ".local", "share", "ivy", "pi", "bin", NULL);
+    char *shim_dir = g_build_filename(g_get_home_dir(), ".local", "share", "ivy", "bin", NULL);
     char *shim = g_build_filename(shim_dir, "sudo", NULL);
     if (!g_file_test(shim, G_FILE_TEST_IS_EXECUTABLE)) {
         g_free(shim_dir);
         g_free(shim);
-        shim_dir = g_strdup("/opt/ivy/pi/bin");
+        shim_dir = g_strdup("/opt/ivy/bin");
         shim = g_build_filename(shim_dir, "sudo", NULL);
     }
     if (g_file_test(shim, G_FILE_TEST_IS_EXECUTABLE)) {
@@ -1195,37 +1265,86 @@ static gchar **build_pi_envp(void) {
     return envp;
 }
 
-static gboolean spawn_pi(ChatApp *app) {
-    ensure_pi_setup();
-    char *pi = find_program("pi");
-    if (!pi) {
-        add_system_message(app, "Pamela não está disponível no momento.");
+static gboolean spawn_gaia(ChatApp *app) {
+    ensure_gaia_setup();
+    char *gaia = find_program("gaiacpp");
+    if (!gaia) {
+        add_system_message(app, "Pamela não está disponível no momento (gaiacpp não encontrado).");
         return FALSE;
     }
+
+    char *base_url = NULL, *model = NULL, *api_key = NULL;
+    load_ai_config_c(&base_url, &model, &api_key);
+    char *effective_url = NULL;
+    if (needs_openai_bridge(base_url)) {
+        effective_url = start_openai_bridge(app, base_url);
+    }
+    if (!effective_url) effective_url = g_strdup(base_url);
+
+    char *mcp = gaia_mcp_path();
+    gboolean has_mcp = g_file_test(mcp, G_FILE_TEST_IS_REGULAR);
+
+    GPtrArray *args = g_ptr_array_new();
+    g_ptr_array_add(args, gaia);
+    g_ptr_array_add(args, "--stdio");
+    g_ptr_array_add(args, "--stdio-questions");
+    g_ptr_array_add(args, "--base-url");
+    g_ptr_array_add(args, effective_url);
+    g_ptr_array_add(args, "-m");
+    g_ptr_array_add(args, model);
+    if (api_key && *api_key) {
+        g_ptr_array_add(args, "--api-key-env");
+        g_ptr_array_add(args, "GAIA_API_KEY");
+    }
+    g_ptr_array_add(args, "--ctx-size");
+    g_ptr_array_add(args, "32768");
+    g_ptr_array_add(args, "--max-tokens");
+    g_ptr_array_add(args, "8192");
+    g_ptr_array_add(args, "--native-tools");
+    g_ptr_array_add(args, "always");
+    g_ptr_array_add(args, "--no-memory");
+    g_ptr_array_add(args, "--no-documents");
+    g_ptr_array_add(args, "--no-vision");
+    g_ptr_array_add(args, "--no-image-generation");
+    g_ptr_array_add(args, "--no-step-list");
+    g_ptr_array_add(args, "--allow-dir");
+    g_ptr_array_add(args, (gpointer)g_get_home_dir());
+    if (has_mcp) {
+        g_ptr_array_add(args, "--mcp-config");
+        g_ptr_array_add(args, mcp);
+    }
+    g_ptr_array_add(args, NULL);
+
     int stdin_fd = -1, stdout_fd = -1, stderr_fd = -1;
-    gchar *argv[] = {pi, "--mode", "rpc", NULL};
-    gchar **envp = build_pi_envp();
+    gchar **envp = build_gaia_envp(api_key);
     GError *err = NULL;
-    if (!g_spawn_async_with_pipes(g_get_home_dir(), argv, envp,
-                                  G_SPAWN_DO_NOT_REAP_CHILD,
-                                  NULL, NULL, &app->pid,
-                                  &stdin_fd, &stdout_fd, &stderr_fd, &err)) {
+    gboolean ok = g_spawn_async_with_pipes(g_get_home_dir(), (gchar **)args->pdata, envp,
+                                           G_SPAWN_DO_NOT_REAP_CHILD,
+                                           NULL, NULL, &app->pid,
+                                           &stdin_fd, &stdout_fd, &stderr_fd, &err);
+    if (!ok) {
         char *text = g_strdup_printf("Pamela não está disponível no momento.%s%s",
                                      err ? " " : "", err ? err->message : "");
         add_system_message(app, text);
         g_free(text);
         if (err) g_error_free(err);
-        g_strfreev(envp);
-        g_free(pi);
-        return FALSE;
     }
+
+    g_ptr_array_free(args, TRUE);
     g_strfreev(envp);
-    g_free(pi);
+    g_free(mcp);
+    g_free(effective_url);
+    g_free(base_url);
+    g_free(model);
+    g_free(api_key);
+    g_free(gaia);
+    if (!ok) return FALSE;
+
     app->to_pi = fdopen(stdin_fd, "w");
     app->from_pi = fdopen(stdout_fd, "r");
     FILE *errf = fdopen(stderr_fd, "r");
-    if (errf) g_thread_new("pi-stderr", drain_main, errf);
-    g_thread_new("pi-rpc-reader", reader_main, app);
+    if (errf) g_thread_new("gaia-stderr", drain_main, errf);
+    g_thread_new("gaia-stdio-reader", reader_main, app);
     return TRUE;
 }
 
@@ -1255,7 +1374,7 @@ static void send_from_composer(ChatApp *app) {
 static gboolean on_composer_key(GtkWidget *widget, GdkEventKey *event, gpointer data) {
     (void)widget;
     ChatApp *app = data;
-    if (event->keyval == GDK_KEY_Escape) {
+    if (event->keyval == GDK_KEY_Escape && app->popup_mode) {
         gtk_widget_destroy(app->window);
         return TRUE;
     }
@@ -1275,9 +1394,7 @@ static void on_send_clicked(GtkButton *btn, gpointer data) {
 static void on_stop_clicked(GtkButton *btn, gpointer data) {
     (void)btn;
     ChatApp *app = data;
-    char *line = build_command(app, "abort", NULL);
-    send_line(app, line);
-    g_free(line);
+    send_gaia_cancel(app);
 }
 
 static void on_destroy(GtkWidget *widget, gpointer data) {
@@ -1289,13 +1406,18 @@ static void on_destroy(GtkWidget *widget, gpointer data) {
         app->render_timer_id = 0;
     }
     if (app->to_pi) {
-        fclose(app->to_pi); /* stdin EOF = orderly Pi shutdown */
+        fclose(app->to_pi); /* stdin EOF = orderly GAIA shutdown */
         app->to_pi = NULL;
     }
     if (app->pid > 0) {
         kill(app->pid, SIGTERM);
         g_spawn_close_pid(app->pid);
         app->pid = 0;
+    }
+    if (app->bridge_pid > 0) {
+        kill(app->bridge_pid, SIGTERM);
+        g_spawn_close_pid(app->bridge_pid);
+        app->bridge_pid = 0;
     }
     if (app->from_pi) fclose(app->from_pi);
     /* ChatApp and its widgets are intentionally leaked: reader/idle
@@ -1328,6 +1450,42 @@ static void on_composer_changed(GtkTextBuffer *buf, gpointer data) {
     }
 }
 
+static void on_maximize_clicked(GtkButton *btn, gpointer data) {
+    (void)btn;
+    ChatApp *app = data;
+    if (!app->popup_mode || !app->window || !app->panel) return;
+    app->popup_mode = FALSE;
+
+    GtkWidget *old_win = app->window;
+    g_signal_handlers_disconnect_by_func(old_win, G_CALLBACK(on_destroy), app);
+
+    GtkWidget *new_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(new_win), "Pamela");
+    gtk_window_set_default_size(GTK_WINDOW(new_win), 760, 880);
+    gtk_window_set_decorated(GTK_WINDOW(new_win), FALSE);
+
+    g_object_ref(app->panel);
+    gtk_container_remove(GTK_CONTAINER(old_win), app->panel);
+    gtk_widget_set_margin_top(app->panel, 0);
+    gtk_widget_set_margin_bottom(app->panel, 0);
+    gtk_widget_set_margin_start(app->panel, 0);
+    gtk_widget_set_margin_end(app->panel, 0);
+    gtk_container_add(GTK_CONTAINER(new_win), app->panel);
+    g_object_unref(app->panel);
+
+    app->window = new_win;
+    g_signal_connect(new_win, "destroy", G_CALLBACK(on_destroy), app);
+    gtk_widget_destroy(old_win);
+
+    gtk_widget_show_all(new_win);
+    if (app->max_btn) gtk_widget_hide(app->max_btn);
+    if (!app->busy) {
+        gtk_widget_hide(app->status);
+        gtk_widget_hide(app->stop_btn);
+    }
+    gtk_widget_grab_focus(app->composer);
+}
+
 static void build_ui(ChatApp *app) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     app->window = window;
@@ -1344,7 +1502,7 @@ static void build_ui(ChatApp *app) {
         if (visual) gtk_widget_set_visual(window, visual);
         gtk_layer_init_for_window(GTK_WINDOW(window));
         gtk_layer_set_layer(GTK_WINDOW(window), GTK_LAYER_SHELL_LAYER_OVERLAY);
-        gtk_layer_set_namespace(GTK_WINDOW(window), "ivy-pi-chat");
+        gtk_layer_set_namespace(GTK_WINDOW(window), "pamela-chat");
         gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
         gtk_layer_set_exclusive_zone(GTK_WINDOW(window), -1);
         gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
@@ -1361,6 +1519,7 @@ static void build_ui(ChatApp *app) {
     g_object_unref(css);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    app->panel = vbox;
     gtk_style_context_add_class(gtk_widget_get_style_context(vbox), "popup-panel");
     if (app->popup_mode && gtk_layer_is_supported()) {
         /* Centered narrow panel: inset by margins (launchpad pattern). */
@@ -1380,10 +1539,13 @@ static void build_ui(ChatApp *app) {
     }
     gtk_container_add(GTK_CONTAINER(window), vbox);
 
-    /* Header: centered Pamela title only (no window buttons — Esc closes,
-       like Spotlight; --window mode is a normal app window). */
+    /* Header: centered Pamela title + maximize-to-Space button in popup mode. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(header), "header");
+
+    GtkWidget *left_spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(left_spacer, 14, -1);
+    gtk_box_pack_start(GTK_BOX(header), left_spacer, FALSE, FALSE, 0);
 
     GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_hexpand(titles, TRUE);
@@ -1392,6 +1554,15 @@ static void build_ui(ChatApp *app) {
     gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(titles), title, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(header), titles, TRUE, TRUE, 0);
+
+    app->max_btn = gtk_button_new();
+    gtk_widget_set_size_request(app->max_btn, 14, 14);
+    gtk_widget_set_tooltip_text(app->max_btn, "Mover para Space em tela cheia");
+    gtk_widget_set_valign(app->max_btn, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->max_btn), "max-btn");
+    g_signal_connect(app->max_btn, "clicked", G_CALLBACK(on_maximize_clicked), app);
+    gtk_box_pack_start(GTK_BOX(header), app->max_btn, FALSE, FALSE, 0);
+
     gtk_box_pack_start(GTK_BOX(vbox), header, FALSE, FALSE, 0);
 
     /* Messages. */
@@ -1464,6 +1635,7 @@ static void build_ui(ChatApp *app) {
 
     g_signal_connect(window, "destroy", G_CALLBACK(on_destroy), app);
     gtk_widget_show_all(window);
+    if (!app->popup_mode && app->max_btn) gtk_widget_hide(app->max_btn);
     gtk_widget_hide(app->status);
     gtk_widget_hide(app->stop_btn);
     gtk_widget_grab_focus(app->composer);
@@ -1519,7 +1691,7 @@ static char *parse_prompt_argv(int argc, char **argv, gboolean *popup_mode) {
 }
 
 int main(int argc, char **argv) {
-    g_set_prgname("ivy-pi-chat");
+    g_set_prgname("pamela-chat");
     g_set_application_name("Pamela");
     gtk_init(&argc, &argv);
 
@@ -1532,7 +1704,7 @@ int main(int argc, char **argv) {
     char *initial = parse_prompt_argv(argc, argv, &app->popup_mode);
 
     build_ui(app);
-    if (!spawn_pi(app)) {
+    if (!spawn_gaia(app)) {
         /* error bubble already shown */
     }
     if (initial && *initial) {
